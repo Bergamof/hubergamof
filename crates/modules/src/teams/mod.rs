@@ -9,6 +9,7 @@
 //! lit while its page is displayed.
 
 mod bridge;
+mod elapsed;
 mod icons;
 pub mod native_host;
 mod reminders;
@@ -19,10 +20,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use hubergamof_module_api::{
-    Command, ContextDial, ImageData, ItemId, KeyContent, KeyState, Module, ModuleCapabilities,
-    ModuleContext, ModuleDescriptor, ModuleError, ModuleEvent, ModuleFactory, ModuleSurface,
-    Notification, NotificationId, PageContent, PageId, PageItem, RadialActionDescriptor, Rgb,
-    ScreenLockState,
+    Command, ContextDial, ImageData, ItemId, KeyContent, KeyState, MAX_RADIAL_ITEMS, Module,
+    ModuleCapabilities, ModuleContext, ModuleDescriptor, ModuleError, ModuleEvent, ModuleFactory,
+    ModuleLifetime, ModuleSurface, Notification, NotificationId, PageContent, PageId, PageItem,
+    RadialActionDescriptor, RadialGlyph, RadialItem, RadialItemState, Rgb, ScreenLockState,
 };
 use hubergamof_module_api::{HapticEventDescriptor, HapticWaveform};
 use serde_json::Value;
@@ -32,9 +33,10 @@ pub use bridge::{
     CallState, RailBadges, RequestError, SimulatedBridge, SocketBridge, TeamsBridge, TeamsState,
     is_same_user, socket_path,
 };
+use elapsed::ElapsedChanged;
 use icons::{
     ACCEPT, ACTIVITY, CAMERA, CAMERA_OFF, CONVERSATION, HANG_UP, MICROPHONE, MICROPHONE_MUTED,
-    RETURN,
+    RETURN, TEAM,
 };
 use reminders::MeetingSoon;
 pub use reminders::{TeamsSettings, WallClock};
@@ -72,12 +74,19 @@ const DEFAULT_PROFILE_SUFFIX: &str = "-Default";
 /// Prefix of the identifier of the items that open a conversation.
 const CHAT_ITEM_PREFIX: &str = "chat:";
 
+/// Prefix of the identifier of the items that open a channel.
+const CHANNEL_ITEM_PREFIX: &str = "channel:";
+
 /// Identifier of the item opening the Activity panel.
 const ACTIVITY_ITEM: &str = "activity";
 
 /// Identifier of the item opening the Conversation panel, for the unread
 /// conversations the list does not name.
 const CONVERSATIONS_ITEM: &str = "chats";
+
+/// Identifier of the item opening the Teams panel, for the unread channels
+/// the list does not name.
+const TEAMS_ITEM: &str = "teams";
 
 /// Page of the unread conversations.
 const UNREAD_PAGE: &str = "unread";
@@ -91,6 +100,9 @@ const IN_CALL_LABEL: &str = "En appel";
 const RINGING_LABEL: &str = "Appel";
 const OFFLINE_LABEL: &str = "Hors ligne";
 const CLOSED_LABEL: &str = "Teams fermé";
+/// What the petal of the radial menu says during a call, and while it rings.
+const IN_CALL_STATUS: &str = "En appel";
+const RINGING_STATUS: &str = "Appel entrant";
 const ANSWER_LABEL: &str = "Répondre";
 
 /// Background of the notifications of a meeting and of an incoming call.
@@ -176,6 +188,13 @@ fn launch() -> Launch {
 const RADIAL_MUTE: &str = "mute";
 const RADIAL_CAMERA: &str = "camera";
 const RADIAL_HANG_UP: &str = "hang-up";
+const RADIAL_CONVERSATIONS: &str = "conversations";
+const RADIAL_TEAMS: &str = "teams";
+const RADIAL_ACTIVITY: &str = "activity";
+const RADIAL_RETURN_TO_CALL: &str = "return-to-call";
+
+/// Largest count written in full on a badge: the badge holds three characters.
+const BADGE_MAX_COUNT: u32 = 99;
 
 /// Haptic events of the module.
 const HAPTIC_INCOMING_CALL: &str = "incoming-call";
@@ -186,7 +205,7 @@ fn descriptor() -> ModuleDescriptor {
     ModuleDescriptor {
         kind: TEAMS_KIND.into(),
         name: MODULE_LABEL.into(),
-        description: "Teams (navigateur, extension HuBergamof) : conversations non lues, \
+        description: "Teams (navigateur, extension HuBergamof) : conversations et canaux non lus, \
                       appel en cours (micro, caméra, raccrocher), rappel des réunions."
             .into(),
         capabilities: ModuleCapabilities {
@@ -201,6 +220,11 @@ fn descriptor() -> ModuleDescriptor {
 }
 
 impl ModuleFactory for TeamsFactory {
+    /// One instance for the whole application.
+    fn lifetime(&self) -> ModuleLifetime {
+        ModuleLifetime::Application
+    }
+
     fn descriptor(&self) -> ModuleDescriptor {
         descriptor()
     }
@@ -245,6 +269,26 @@ impl ModuleFactory for TeamsFactory {
                 "Raccrocher",
                 "Met fin à l'appel Teams en cours.",
             ),
+            RadialActionDescriptor::new(
+                RADIAL_CONVERSATIONS,
+                "Conversations Teams",
+                "Affiche les conversations dans Teams et le met au premier plan.",
+            ),
+            RadialActionDescriptor::new(
+                RADIAL_TEAMS,
+                "Équipes Teams",
+                "Affiche les équipes dans Teams et le met au premier plan.",
+            ),
+            RadialActionDescriptor::new(
+                RADIAL_ACTIVITY,
+                "Activité Teams",
+                "Affiche l'activité dans Teams et le met au premier plan.",
+            ),
+            RadialActionDescriptor::new(
+                RADIAL_RETURN_TO_CALL,
+                "Revenir à l'appel Teams",
+                "Ramène l'appel Teams en cours au premier plan.",
+            ),
         ]
     }
 
@@ -266,6 +310,8 @@ impl ModuleFactory for TeamsFactory {
                 events.send(TeamsChanged);
             }
         });
+        ctx.tasks()
+            .spawn(elapsed::run(changes.clone(), ctx.events().clone()));
         ctx.tasks().spawn(reminders::run(
             changes.clone(),
             lead_changes,
@@ -303,6 +349,13 @@ pub(crate) struct Teams {
     /// The number of unread conversations at the last change, to tell when
     /// it grows.
     unread_seen: u32,
+}
+
+/// What an item of the unread page opens.
+#[derive(Debug, Clone, Copy)]
+enum Listed {
+    Conversation,
+    Channel,
 }
 
 /// A key of the call page.
@@ -366,6 +419,15 @@ impl CallItem {
     }
 }
 
+/// The Hang up key, with the duration of the call over its icon.
+fn hang_up_key(state: &TeamsState) -> KeyContent {
+    let key = KeyContent::with_icon(&HANG_UP, "Raccrocher");
+    match elapsed::shown(state) {
+        Some(duration) => key.with_caption(duration),
+        None => key,
+    }
+}
+
 impl Teams {
     /// The unread conversations; no page once nothing is unread, which takes
     /// the host back to the page below (the home page).
@@ -395,7 +457,7 @@ impl Teams {
         let actions = [
             CallItem::Mute.item(mute_key(call.muted)),
             CallItem::Camera.item(camera_key(call.camera_on)),
-            CallItem::HangUp.item(KeyContent::with_icon(&HANG_UP, "Raccrocher")),
+            CallItem::HangUp.item(hang_up_key(&state)),
             CallItem::ReturnToCall.item(KeyContent::with_icon(&RETURN, "Revenir à l'appel")),
         ];
         let pinned = actions.len();
@@ -466,24 +528,31 @@ impl Teams {
         front.map_or_else(Vec::new, |surface| self.bring_to_front(surface))
     }
 
-    /// Shows the conversation `id` in Teams and brings its window to the
-    /// front. Only a conversation the extension reported is asked for: a
-    /// list that changed since the key was drawn is not followed blindly.
-    fn open_conversation(&mut self, id: &str, surface: ModuleSurface) -> Vec<Command> {
+    /// Shows the conversation or the channel `id` in Teams and brings its
+    /// window to the front. Only an item the extension reported is asked
+    /// for: a list that changed since the key was drawn is not followed
+    /// blindly.
+    fn open_listed(&mut self, target: Listed, id: &str, surface: ModuleSurface) -> Vec<Command> {
         if self.screen_lock.is_locked() {
             return Vec::new();
         }
-        let known = self
-            .changes
-            .borrow()
-            .conversations
-            .iter()
-            .any(|conversation| conversation.id.as_deref() == Some(id));
+        let known = {
+            let state = self.changes.borrow();
+            let list = match target {
+                Listed::Conversation => &state.conversations,
+                Listed::Channel => &state.channels,
+            };
+            list.iter().any(|item| item.id.as_deref() == Some(id))
+        };
         if !known {
             return Command::alert();
         }
-        if let Err(error) = self.bridge.open_conversation(id) {
-            tracing::debug!(%error, "Teams conversation not opened");
+        let sent = match target {
+            Listed::Conversation => self.bridge.open_conversation(id),
+            Listed::Channel => self.bridge.open_channel(id),
+        };
+        if let Err(error) = sent {
+            tracing::debug!(%error, ?target, "Teams item not opened");
             return Command::alert();
         }
         self.bring_to_front(surface)
@@ -524,10 +593,10 @@ fn call_notification(caller: Option<&str>) -> Notification {
 }
 
 /// The unread keys, hidden while the computer is locked (a name must not be
-/// read by someone passing by): the Activity counter, the "+N" of the
-/// gap between the Conversation badge and the named conversations
-/// ("+N" or "-N", absent when they agree), then one key per named unread conversation, with its
-/// avatar or a generic icon.
+/// read by someone passing by): the Activity counter, then for the
+/// conversations and for the channels the "+N" of the gap between the badge
+/// and the named items ("+N" or "-N", absent when they agree) and one key per
+/// named unread item, with its avatar or a generic icon.
 fn unread_items(state: &TeamsState) -> Vec<PageItem> {
     let mut items = Vec::new();
     let activity = state.activity();
@@ -541,40 +610,68 @@ fn unread_items(state: &TeamsState) -> Vec<PageItem> {
             .hidden_when_locked(true),
         );
     }
-    let gap = state.conversation_gap();
-    if gap != 0 {
-        items.push(
-            PageItem::new(
-                ItemId(CONVERSATIONS_ITEM.into()),
-                KeyContent::with_icon(&CONVERSATION, format!("{gap:+}")),
-            )
-            .hidden_when_locked(true),
-        );
-    }
-    items.extend(
-        state
-            .conversations
-            .iter()
-            .enumerate()
-            .map(|(index, conversation)| conversation_item(index, conversation)),
-    );
+    items.extend(unread_list(
+        state.conversation_gap(),
+        CONVERSATIONS_ITEM,
+        &CONVERSATION,
+        CHAT_ITEM_PREFIX,
+        &state.conversations,
+    ));
+    items.extend(unread_list(
+        state.channel_gap(),
+        TEAMS_ITEM,
+        &TEAM,
+        CHANNEL_ITEM_PREFIX,
+        &state.channels,
+    ));
     items
 }
 
-/// A conversation key: its avatar when the extension could read one.
-fn conversation_item(index: usize, conversation: &UnreadConversation) -> PageItem {
-    let icon = conversation.icon.as_ref().unwrap_or(&CONVERSATION);
+/// The keys of one list of unread items: the gap key, then one per item.
+fn unread_list(
+    gap: i64,
+    gap_item: &str,
+    generic_icon: &ImageData,
+    prefix: &str,
+    named: &[UnreadConversation],
+) -> Vec<PageItem> {
+    let gap_key = (gap != 0).then(|| {
+        PageItem::new(
+            ItemId(gap_item.into()),
+            KeyContent::with_icon(generic_icon, format!("{gap:+}")),
+        )
+        .hidden_when_locked(true)
+    });
+    gap_key
+        .into_iter()
+        .chain(
+            named
+                .iter()
+                .enumerate()
+                .map(|(index, item)| listed_item(index, item, generic_icon, prefix)),
+        )
+        .collect()
+}
+
+/// A key of a conversation or a channel: its avatar when the extension could
+/// read one.
+fn listed_item(
+    index: usize,
+    listed: &UnreadConversation,
+    generic_icon: &ImageData,
+    prefix: &str,
+) -> PageItem {
+    let icon = listed.icon.as_ref().unwrap_or(generic_icon);
     // The identifier of Teams is in the one of the item: what is pressed is
     // what was shown, whatever the list became since.
-    let id = conversation.id.as_ref().map_or_else(
-        || format!("c{index}"),
-        |id| format!("{CHAT_ITEM_PREFIX}{id}"),
+    let id = listed.id.as_ref().map_or_else(
+        // Without identifier the item cannot open anything: the index alone
+        // keeps it apart, under the prefix of its own list.
+        || format!("{prefix}#{index}"),
+        |id| format!("{prefix}{id}"),
     );
-    PageItem::new(
-        ItemId(id),
-        KeyContent::with_icon(icon, conversation.name.clone()),
-    )
-    .hidden_when_locked(true)
+    PageItem::new(ItemId(id), KeyContent::with_icon(icon, listed.name.clone()))
+        .hidden_when_locked(true)
 }
 
 /// The icon says whether the microphone is on, as the label does.
@@ -592,6 +689,104 @@ fn camera_key(camera_on: Option<bool>) -> KeyContent {
         Some(false) => KeyContent::with_icon(&CAMERA_OFF, "Caméra off"),
         None => KeyContent::with_icon(&CAMERA, "Caméra"),
     }
+}
+
+/// The actions around the petal: the rail's panels while the extension
+/// answers (without it nothing would happen), then the call controls during a
+/// call only (not while it rings: answering belongs to the notification).
+///
+/// The host draws six items at most: during a call the controls come first and
+/// only the panels with something unread take the places left.
+fn radial_items(state: &TeamsState) -> Vec<RadialItem> {
+    if !state.connected {
+        return Vec::new();
+    }
+    let panels = [
+        (
+            RadialItem::new(RADIAL_CONVERSATIONS, "Conversations", RadialGlyph::Chat),
+            state.unread_chats(),
+        ),
+        (
+            RadialItem::new(RADIAL_TEAMS, "Équipes", RadialGlyph::People),
+            state.unread_teams(),
+        ),
+        (
+            RadialItem::new(RADIAL_ACTIVITY, "Activités", RadialGlyph::Bell),
+            state.activity(),
+        ),
+    ];
+    if state.call.phase != CallPhase::InCall {
+        return panels
+            .into_iter()
+            .map(|(item, count)| counted(item, count))
+            .collect();
+    }
+    let call = &state.call;
+    let mut items = vec![
+        toggle_item(
+            RadialItem::new(RADIAL_MUTE, "Couper le micro", RadialGlyph::Microphone),
+            "Rétablir le micro",
+            call.muted == Some(true),
+        ),
+        toggle_item(
+            RadialItem::new(RADIAL_CAMERA, "Couper la caméra", RadialGlyph::Camera),
+            "Activer la caméra",
+            call.camera_on == Some(false),
+        ),
+        RadialItem::new(RADIAL_HANG_UP, "Raccrocher", RadialGlyph::HangUp),
+        RadialItem::new(
+            RADIAL_RETURN_TO_CALL,
+            "Retour à l'appel",
+            RadialGlyph::ReturnToCall,
+        ),
+    ];
+    let room = MAX_RADIAL_ITEMS.saturating_sub(items.len());
+    let unread_panels = panels.into_iter().filter(|(_, count)| *count > 0);
+    items.extend(
+        unread_panels
+            .take(room)
+            .map(|(item, count)| counted(item, count)),
+    );
+    items
+}
+
+/// The actions of the module that make sense in `state`: none while Teams is not connected, the panels
+/// once it is, and the call controls only during a call (ringing, answering belongs to the notification).
+fn available_actions(state: &TeamsState) -> Vec<String> {
+    if !state.connected {
+        return Vec::new();
+    }
+    let call = [
+        RADIAL_MUTE,
+        RADIAL_CAMERA,
+        RADIAL_HANG_UP,
+        RADIAL_RETURN_TO_CALL,
+    ];
+    let panels = [RADIAL_CONVERSATIONS, RADIAL_TEAMS, RADIAL_ACTIVITY];
+    let during_call = state.call.phase == CallPhase::InCall;
+    call.into_iter()
+        .filter(|_| during_call)
+        .chain(panels)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `item` with a badge when `count` is above zero.
+fn counted(item: RadialItem, count: u32) -> RadialItem {
+    match count {
+        0 => item,
+        1..=BADGE_MAX_COUNT => item.with_badge(count.to_string()),
+        _ => item.with_badge(format!("{BADGE_MAX_COUNT}+")),
+    }
+}
+
+/// `item`, relabelled and crossed out once what it controls is `off`.
+fn toggle_item(mut item: RadialItem, off_label: &str, off: bool) -> RadialItem {
+    if off {
+        off_label.clone_into(&mut item.label);
+        item = item.with_state(RadialItemState::Off);
+    }
+    item
 }
 
 #[async_trait]
@@ -647,6 +842,10 @@ impl Module for Teams {
         }
     }
 
+    fn page_ids(&self) -> Vec<PageId> {
+        vec![PageId(CALL_PAGE.into()), PageId(UNREAD_PAGE.into())]
+    }
+
     fn page(&self, page: &PageId) -> Option<PageContent> {
         match page.0.as_str() {
             UNREAD_PAGE => self.unread_page(),
@@ -663,10 +862,14 @@ impl Module for Teams {
         match item.0.as_str() {
             ACTIVITY_ITEM => return self.show_panel(Panel::Activity, Some(surface)),
             CONVERSATIONS_ITEM => return self.show_panel(Panel::Chat, None),
+            TEAMS_ITEM => return self.show_panel(Panel::Teams, None),
             _ => {}
         }
         if let Some(id) = item.0.strip_prefix(CHAT_ITEM_PREFIX) {
-            return self.open_conversation(id, surface);
+            return self.open_listed(Listed::Conversation, id, surface);
+        }
+        if let Some(id) = item.0.strip_prefix(CHANNEL_ITEM_PREFIX) {
+            return self.open_listed(Listed::Channel, id, surface);
         }
         if page.0 != CALL_PAGE {
             return Vec::new();
@@ -678,13 +881,44 @@ impl Module for Teams {
         }
     }
 
+    fn radial_badge(&self) -> Option<u32> {
+        let unread = self.changes.borrow().total_unread();
+        (unread > 0).then_some(unread)
+    }
+
+    fn radial_available_actions(&self) -> Option<Vec<String>> {
+        Some(available_actions(&self.changes.borrow()))
+    }
+
+    fn radial_status(&self) -> Option<String> {
+        let state = self.changes.borrow();
+        match state.call.phase {
+            CallPhase::InCall => Some(match elapsed::shown(&state) {
+                Some(duration) => format!("{IN_CALL_STATUS}\n{duration}"),
+                None => IN_CALL_STATUS.to_owned(),
+            }),
+            CallPhase::Ringing => Some(RINGING_STATUS.to_owned()),
+            CallPhase::Idle | CallPhase::Prejoin => None,
+        }
+    }
+
     async fn on_radial_action(&mut self, action: &str) -> Vec<Command> {
         match action {
             RADIAL_MUTE => self.ask(CallAction::ToggleMute),
             RADIAL_CAMERA => self.ask(CallAction::ToggleCamera),
             RADIAL_HANG_UP => self.ask(CallAction::HangUp),
+            // The menu has no key to mark a failure on: the home key is the
+            // surface, and Teams comes forward since the user is at the screen.
+            RADIAL_CONVERSATIONS => self.show_panel(Panel::Chat, Some(ModuleSurface::HomeKey)),
+            RADIAL_TEAMS => self.show_panel(Panel::Teams, Some(ModuleSurface::HomeKey)),
+            RADIAL_ACTIVITY => self.show_panel(Panel::Activity, Some(ModuleSurface::HomeKey)),
+            RADIAL_RETURN_TO_CALL => self.return_to_call(ModuleSurface::HomeKey),
             _ => Vec::new(),
         }
+    }
+
+    fn radial_items(&self) -> Vec<RadialItem> {
+        radial_items(&self.changes.borrow())
     }
 
     async fn on_event(&mut self, event: ModuleEvent) -> Vec<Command> {
@@ -699,6 +933,10 @@ impl Module for Teams {
                 Command::Notify(notification),
                 Command::haptic(HAPTIC_MEETING_SOON),
             ];
+        }
+        if event.is::<ElapsedChanged>() {
+            // Nothing to do but draw the keys again with the new duration.
+            return Vec::new();
         }
         if !event.is::<TeamsChanged>() {
             return Vec::new();

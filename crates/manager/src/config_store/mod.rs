@@ -7,6 +7,9 @@
 //! devices/<serial>/images/       content-addressed images (<sha256>.<ext>)
 //! devices/<serial>/mouse.json    MouseConfig of a mouse (`mouse.rs`)
 //! radial-menu.json               RadialMenuConfig (`mouse.rs`)
+//! machine.json                   MachineConfig, the shell aliases (`machine.rs`)
+//! git.json                       GitConfig, the Git configuration (`git.rs`)
+//! ssh.json                       SshConfig, the SSH hosts (`ssh.rs`)
 //! ```
 //!
 //! Writes are atomic (temporary file + `rename`) and guarded by the
@@ -18,9 +21,15 @@
 
 mod app_modules;
 mod archive;
+mod backup;
+mod backup_store;
 mod defaults;
 mod files;
+mod git;
+mod machine;
 mod mouse;
+mod snapshots;
+mod ssh;
 pub(crate) use files::write_bytes_atomically;
 mod migration;
 
@@ -34,8 +43,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use hubergamof_module_api::{ImageData, ImageLibrary, ModuleDescriptor};
 use hubergamof_protocol::{
     AppModulesConfigError, ConfigError, DeviceConfig, DeviceInfo, DialAssignment, ErrorCode,
-    ModuleInstance, ModuleInstanceId, MouseConfigError, MouseModel, RadialConfigError,
-    is_safe_image_name,
+    GitConfigError, MachineConfigError, ModuleInstance, ModuleInstanceId, MouseConfigError,
+    MouseModel, RadialConfigError, SshConfigError, is_safe_image_name,
 };
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -45,7 +54,13 @@ pub use archive::{
     MAX_ARCHIVE_BYTES, MAX_ARCHIVE_CONFIG_BYTES, MAX_ARCHIVE_ENTRIES, MAX_ARCHIVE_EXPANDED_BYTES,
     read_archive, write_archive,
 };
+pub use backup::{
+    BACKUP_FORMAT, BACKUP_MANIFEST_ENTRY, Backup, BackupDocument, BackupError, BackupManifest,
+    BackupSection, MAX_BACKUP_ENTRIES, preview, read_backup, read_backup_or_archive, write_backup,
+};
+pub use backup_store::CollectedBackup;
 pub use defaults::{ConfigDefaults, DEFAULT_BRIGHTNESS, ModuleDescriptors, default_config};
+pub use snapshots::{MAX_SNAPSHOTS, Snapshot};
 
 use tokio::io::AsyncReadExt as _;
 
@@ -69,6 +84,14 @@ pub const MOUSE_FILE: &str = "mouse.json";
 pub const RADIAL_MENU_FILE: &str = "radial-menu.json";
 /// File name, at the root, of the configuration of the application modules.
 pub const APP_MODULES_FILE: &str = "modules.json";
+/// File name, at the root, of the configuration of the machine (shell aliases).
+pub const MACHINE_FILE: &str = "machine.json";
+
+/// File name, at the root, of the Git configuration.
+pub const GIT_FILE: &str = "git.json";
+
+/// File name, at the root, of the SSH configuration.
+pub const SSH_FILE: &str = "ssh.json";
 
 /// Most images a device stores: far more than its keys use, bounding what
 /// uploads may pile up before unused ones are removed at the next load.
@@ -169,12 +192,27 @@ pub enum ConfigStoreError {
     /// The configuration of the application modules is inconsistent.
     #[error("invalid application modules configuration: {0}")]
     InvalidAppModules(#[from] AppModulesConfigError),
+    /// The configuration of the machine is inconsistent.
+    #[error("invalid machine configuration: {0}")]
+    InvalidMachine(#[from] MachineConfigError),
+    /// The Git configuration is inconsistent.
+    #[error("invalid git configuration: {0}")]
+    InvalidGit(#[from] GitConfigError),
+    /// The SSH configuration is inconsistent.
+    #[error("invalid ssh configuration: {0}")]
+    InvalidSsh(#[from] SshConfigError),
     /// The archive cannot be read.
     #[error(transparent)]
     Archive(#[from] ArchiveError),
     /// The archived configuration uses an image the archive does not hold.
     #[error("the archive has no image {0:?}")]
     MissingImage(String),
+    /// A backup cannot be written or read.
+    #[error(transparent)]
+    Backup(#[from] BackupError),
+    /// No snapshot has this id.
+    #[error("no snapshot `{0}`")]
+    UnknownSnapshot(String),
 }
 
 impl ConfigStoreError {
@@ -189,6 +227,9 @@ impl ConfigStoreError {
             | Self::ModelMismatch { .. }
             | Self::InvalidRadialMenu(_)
             | Self::InvalidAppModules(_)
+            | Self::InvalidMachine(_)
+            | Self::InvalidGit(_)
+            | Self::InvalidSsh(_)
             | Self::DialCountMismatch { .. }
             | Self::SerialMismatch { .. }
             | Self::InvalidImageName(_) => ErrorCode::InvalidConfig,
@@ -196,7 +237,8 @@ impl ConfigStoreError {
             | Self::ImageTooLarge
             | Self::TooManyImages
             | Self::UnreadableImage { .. } => ErrorCode::InvalidImage,
-            Self::Archive(_) | Self::MissingImage(_) => ErrorCode::InvalidArchive,
+            Self::Archive(_) | Self::MissingImage(_) | Self::Backup(_) => ErrorCode::InvalidArchive,
+            Self::UnknownSnapshot(_) => ErrorCode::InvalidInput,
             Self::Io { .. } | Self::Json { .. } => ErrorCode::Internal,
         }
     }
@@ -373,6 +415,22 @@ impl ConfigStore {
     ///
     /// An I/O error on an image, or [`ConfigStoreError::Archive`].
     pub fn export(&self, serial: &str, config: &DeviceConfig) -> Result<Vec<u8>, ConfigStoreError> {
+        let (exported, images) = self.exported_parts(serial, config)?;
+        Ok(write_archive(&exported, &images)?)
+    }
+
+    /// The configuration of `serial` as it is exported, and the images it
+    /// uses. An image missing from the disk is left out, and so is its
+    /// reference: what is exported stays importable.
+    ///
+    /// # Errors
+    ///
+    /// An I/O error on an image.
+    fn exported_parts(
+        &self,
+        serial: &str,
+        config: &DeviceConfig,
+    ) -> Result<(DeviceConfig, ArchiveImages), ConfigStoreError> {
         let mut exported = config.clone();
         let mut images = ArchiveImages::new();
         for module in &mut exported.modules {
@@ -404,7 +462,7 @@ impl ConfigStore {
                 (!missing.contains(name)).then(|| name.to_owned())
             });
         }
-        Ok(write_archive(&exported, &images)?)
+        Ok((exported, images))
     }
 
     /// Writes the images of `import` that device `serial` does not have yet;
@@ -516,6 +574,25 @@ impl ConfigStore {
         check: impl Fn(&[u8]) -> Result<ImageKind, String>,
     ) -> Result<PreparedImport, ConfigStoreError> {
         let Archive { config, images } = read_archive(bytes)?;
+        self.prepare_device_import(config, &images, device, revision, check)
+    }
+
+    /// Prepares `config` and the `images` that come with it for `device` at
+    /// its current `revision`, like [`ConfigStore::prepare_import`] does for
+    /// an archive already read.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigStoreError::MissingImage`], [`ConfigStoreError::UnreadableImage`]
+    /// or a validation error.
+    pub fn prepare_device_import(
+        &self,
+        config: DeviceConfig,
+        images: &ArchiveImages,
+        device: &DeviceInfo,
+        revision: u64,
+        check: impl Fn(&[u8]) -> Result<ImageKind, String>,
+    ) -> Result<PreparedImport, ConfigStoreError> {
         let mut config = fit_to_device(config, device, revision);
         let changes = normalize(&mut config, self.descriptors.as_ref());
         if !changes.is_empty() {
@@ -524,7 +601,72 @@ impl ConfigStore {
                 "imported configuration brought back to the placement rules"
             );
         }
-        let mut stager = ImageStager::new(&images, check);
+        let images = self.stage_images(&mut config, images, check)?;
+        check_config(&config, device)?;
+        Ok(PreparedImport { config, images })
+    }
+
+    /// Stores the configuration of a device that is not connected, and the
+    /// images that come with it, as an import does for a connected one: the
+    /// device finds it when it comes back (a configuration that does not fit
+    /// it then is set aside, as any invalid one). The revision follows the
+    /// stored one. Returns the stored configuration.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigStoreError::InvalidSerial`], a validation error,
+    /// [`ConfigStoreError::MissingImage`], [`ConfigStoreError::UnreadableImage`]
+    /// or an I/O error; nothing is left written then.
+    pub fn import_absent_device(
+        &self,
+        mut config: DeviceConfig,
+        images: &ArchiveImages,
+        check: impl Fn(&[u8]) -> Result<ImageKind, String>,
+    ) -> Result<DeviceConfig, ConfigStoreError> {
+        let serial = config.serial.clone();
+        let path = self.config_path(&serial)?;
+        config.validate()?;
+        let changes = normalize(&mut config, self.descriptors.as_ref());
+        if !changes.is_empty() {
+            tracing::info!(
+                ?changes,
+                "imported configuration brought back to the placement rules"
+            );
+        }
+        let used = used_instances(&config);
+        config.modules.retain(|module| used.contains(&module.id));
+        let staged = PreparedImport {
+            images: self.stage_images(&mut config, images, check)?,
+            config,
+        };
+        let created = self.write_import_images(&serial, &staged)?;
+        let mut config = staged.config;
+        let saved = {
+            let _guard = self.lock();
+            let current = read_config(&path).map(|stored| stored.map_or(0, |c| c.revision));
+            current.and_then(|current| {
+                config.revision = current + 1;
+                write_atomically(&path, &config)
+            })
+        };
+        match saved {
+            Ok(()) => Ok(config),
+            Err(error) => {
+                self.remove_images(&serial, &created);
+                Err(error)
+            }
+        }
+    }
+
+    /// Stages the images that `config` and its modules' settings use, by
+    /// content name, and points `config` at them.
+    fn stage_images(
+        &self,
+        config: &mut DeviceConfig,
+        images: &ArchiveImages,
+        check: impl Fn(&[u8]) -> Result<ImageKind, String>,
+    ) -> Result<Vec<(String, Vec<u8>)>, ConfigStoreError> {
+        let mut stager = ImageStager::new(images, check);
         for module in &mut config.modules {
             if let Some(name) = module.image.take() {
                 module.image = Some(stager.stage(&name)?);
@@ -537,11 +679,7 @@ impl ConfigStore {
                     .replace_settings_images(&mut module.settings, |name| stager.stored_name(name));
             }
         }
-        check_config(&config, device)?;
-        Ok(PreparedImport {
-            config,
-            images: stager.prepared,
-        })
+        Ok(stager.prepared)
     }
 
     /// What the module of `module` describes, `None` for a kind not provided.

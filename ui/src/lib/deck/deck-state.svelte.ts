@@ -16,6 +16,10 @@ import {
 } from './edit-queue.svelte.js';
 import { browserDevicePreference, type DevicePreference } from './device-preference.js';
 import { ApplicationState } from './application-state.svelte.js';
+import { GitState } from './git-state.svelte.js';
+import { MachineState } from './machine-state.svelte.js';
+import { SshState } from './ssh-state.svelte.js';
+import { HeadsetState } from './headset-state.svelte.js';
 import { MouseState } from './mouse-state.svelte.js';
 import { problemOf, type Problem } from './problems.js';
 
@@ -58,6 +62,14 @@ export class DeckState {
 	readonly mice: MouseState;
 	/** The modules that live in the application, and whether the computer is locked. */
 	readonly application: ApplicationState;
+	/** The connected headphones and what they said. */
+	readonly headsets: HeadsetState;
+	/** The shell aliases of the machine, managed and found. */
+	readonly machine: MachineState;
+	/** The Git configuration of the machine, managed and found. */
+	readonly git: GitState;
+	/** The SSH hosts of the machine, managed and found. */
+	readonly ssh: SshState;
 
 	readonly #edits = new EditQueue<DeviceConfig>({
 		send: (config) =>
@@ -84,6 +96,10 @@ export class DeckState {
 		this.#preference = preference;
 		this.mice = new MouseState(connection, (problem) => this.report(problem));
 		this.application = new ApplicationState(connection);
+		this.headsets = new HeadsetState(connection);
+		this.machine = new MachineState(connection, (problem) => this.report(problem));
+		this.git = new GitState(connection, (problem) => this.report(problem));
+		this.ssh = new SshState(connection, (problem) => this.report(problem));
 	}
 
 	/** Starts following the manager messages; returns the function that stops it. */
@@ -123,6 +139,11 @@ export class DeckState {
 		this.#connection.send({ type: 'setAutoInstall', enabled });
 	}
 
+	/** Chooses whether the manager looks for a newer release every day by itself. */
+	setUpdateCheck(enabled: boolean): void {
+		this.#connection.send({ type: 'setUpdateCheck', enabled });
+	}
+
 	dismiss(id: number): void {
 		this.notices = this.notices.filter((notice) => notice.id !== id);
 	}
@@ -134,6 +155,11 @@ export class DeckState {
 				this.#edits.dropPending(CONNECTION_LOST);
 				this.mice.dropPending(CONNECTION_LOST);
 				this.application.dropPending(CONNECTION_LOST);
+				this.headsets.reconnected();
+				for (const state of [this.machine, this.git, this.ssh]) {
+					state.dropPending(CONNECTION_LOST);
+					state.reconnected();
+				}
 				this.managerVersion = message.version;
 				break;
 			case 'devices':
@@ -160,6 +186,19 @@ export class DeckState {
 			case 'mouseStatus':
 			case 'radialMenu':
 				this.mice.handle(message);
+				break;
+			case 'machine':
+				this.machine.handle(message);
+				break;
+			case 'git':
+				this.git.handle(message);
+				break;
+			case 'ssh':
+				this.ssh.handle(message);
+				break;
+			case 'headsets':
+			case 'headsetState':
+				this.headsets.handle(message);
 				break;
 			case 'applicationModules':
 			case 'locked':
@@ -201,28 +240,21 @@ export class DeckState {
 
 	/**
 	 * Errors are not tied to requests: one arriving while an update is in flight answers it
-	 * (the deck's and the mice's alike), else it is only shown.
+	 * (of the deck, the mice, the machine, Git or SSH alike), else it is only shown.
 	 */
 	#receiveError(problem: Problem): void {
-		const deckPending = this.#edits.pending;
-		const micePending = this.mice.pending;
-		if (!deckPending && !micePending && this.application.pending) {
-			this.application.dropPending(problem);
-			return;
-		}
-		if (!deckPending && !micePending) {
-			this.report(problem);
-			return;
-		}
-		if (deckPending && micePending) {
-			// Shown once, whichever of the two wanted it.
-			this.#edits.dropPending(problem, { silent: true });
-			this.mice.dropPending(problem, { silent: true });
-			this.report(problem);
-		} else if (deckPending) {
-			this.#edits.dropPending(problem);
+		const waiting = [this.#edits, this.mice, this.machine, this.git, this.ssh].filter(
+			(edits) => edits.pending
+		);
+		if (waiting.length === 0) {
+			if (this.application.pending) this.application.dropPending(problem);
+			else this.report(problem);
+		} else if (waiting.length === 1) {
+			waiting[0].dropPending(problem);
 		} else {
-			this.mice.dropPending(problem);
+			// Shown once, whichever of them wanted it.
+			for (const edits of waiting) edits.dropPending(problem, { silent: true });
+			this.report(problem);
 		}
 	}
 

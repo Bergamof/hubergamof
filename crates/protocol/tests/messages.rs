@@ -3,12 +3,14 @@
 #![cfg(test)]
 
 use hubergamof_protocol::{
-    CatalogModule, ChoiceOption, ClientMessage, DeviceCapabilities, DeviceConfig, DeviceInfo,
-    DeviceModel, DeviceTheme, DialAssignment, DialFunctionDescriptor, ErrorCode,
-    HapticEventDescriptor, HapticWaveform, ImageSize, InstallSupport, KeyState, KeyView, LiveState,
-    ModuleCapabilities, ModuleDescriptor, ModuleInstance, MouseBattery, MouseProblem, PageView,
-    RadialActionDescriptor, ServerMessage, SettingField, SettingKind, StripConfig, UpdateSettings,
-    UpdateStatus,
+    AdvancedSetting, AmbientMode, AmbientSound, ApplicationModuleView, CatalogModule, ChoiceOption,
+    ClientMessage, DeviceCapabilities, DeviceConfig, DeviceInfo, DeviceModel, DeviceTheme,
+    DialAssignment, DialFunctionDescriptor, Equalizer, EqualizerChange, EqualizerPreset, ErrorCode,
+    GitConfig, GitCredentialHelper, GitSystemEntry, HapticEventDescriptor, HapticWaveform,
+    HeadsetBattery, HeadsetInfo, HeadsetLink, HeadsetState, ImageSize, InstallSupport, KeyState,
+    KeyView, LiveState, ModuleCapabilities, ModuleDescriptor, ModuleInstance, MouseProblem,
+    PageView, RadialActionDescriptor, ServerMessage, SettingField, SettingKind, SshConfig, SshHost,
+    SshSystemHost, StripConfig, UpdateSettings, UpdateStatus,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -214,7 +216,7 @@ fn client_play_haptic() {
 }
 
 #[test]
-fn server_mouse_status_with_and_without_a_battery() {
+fn server_mouse_status() {
     assert_wire_format(
         &ServerMessage::MouseStatus {
             serial: "aaaa0001".into(),
@@ -222,25 +224,46 @@ fn server_mouse_status_with_and_without_a_battery() {
                 setting: "sensitivity".into(),
                 message: "no answer".into(),
             }],
-            battery: Some(MouseBattery {
-                percent: 80,
-                charging: true,
-            }),
         },
         &json!({
             "type": "mouseStatus",
             "serial": "aaaa0001",
-            "problems": [{ "setting": "sensitivity", "message": "no answer" }],
-            "battery": { "percent": 80, "charging": true }
+            "problems": [{ "setting": "sensitivity", "message": "no answer" }]
         }),
     );
+}
+
+#[test]
+fn server_application_modules_with_and_without_the_actions_that_make_sense() {
     assert_wire_format(
-        &ServerMessage::MouseStatus {
-            serial: "aaaa0001".into(),
-            problems: vec![],
-            battery: None,
+        &ServerMessage::ApplicationModules {
+            modules: vec![
+                ApplicationModuleView {
+                    kind: "teams".into(),
+                    status: Some("En appel\n1:05".into()),
+                    available_actions: Some(vec!["mute".into(), "hang-up".into()]),
+                    settings: json!({}),
+                },
+                ApplicationModuleView {
+                    kind: "pomodoro".into(),
+                    status: None,
+                    available_actions: None,
+                    settings: json!({}),
+                },
+            ],
         },
-        &json!({ "type": "mouseStatus", "serial": "aaaa0001", "problems": [] }),
+        &json!({
+            "type": "applicationModules",
+            "modules": [
+                {
+                    "kind": "teams",
+                    "status": "En appel\n1:05",
+                    "availableActions": ["mute", "hang-up"],
+                    "settings": {}
+                },
+                { "kind": "pomodoro", "settings": {} }
+            ]
+        }),
     );
 }
 
@@ -267,6 +290,10 @@ fn client_install_requests() {
         &ClientMessage::SetAutoInstall { enabled: false },
         &json!({ "type": "setAutoInstall", "enabled": false }),
     );
+    assert_wire_format(
+        &ClientMessage::SetUpdateCheck { enabled: false },
+        &json!({ "type": "setUpdateCheck", "enabled": false }),
+    );
 }
 
 #[test]
@@ -275,12 +302,17 @@ fn server_update_settings() {
         &ServerMessage::UpdateSettings {
             settings: UpdateSettings {
                 auto_install: true,
+                check_daily: false,
                 install_support: InstallSupport::Unpackaged,
             },
         },
         &json!({
             "type": "updateSettings",
-            "settings": { "autoInstall": true, "installSupport": "unpackaged" }
+            "settings": {
+                "autoInstall": true,
+                "checkDaily": false,
+                "installSupport": "unpackaged"
+            }
         }),
     );
 }
@@ -325,6 +357,7 @@ fn server_update_status() {
             status: UpdateStatus::Available {
                 version: "1.2.0".into(),
                 notes_url: "https://example.org/notes".into(),
+                checked_at: 1_700_000_000,
             },
         },
         &json!({
@@ -332,7 +365,8 @@ fn server_update_status() {
             "status": {
                 "type": "available",
                 "version": "1.2.0",
-                "notesUrl": "https://example.org/notes"
+                "notesUrl": "https://example.org/notes",
+                "checkedAt": 1_700_000_000_u64
             }
         }),
     );
@@ -349,9 +383,14 @@ fn server_update_status() {
     );
     assert_wire_format(
         &ServerMessage::UpdateStatus {
-            status: UpdateStatus::UpToDate,
+            status: UpdateStatus::UpToDate {
+                checked_at: 1_700_000_000,
+            },
         },
-        &json!({ "type": "updateStatus", "status": { "type": "upToDate" } }),
+        &json!({
+            "type": "updateStatus",
+            "status": { "type": "upToDate", "checkedAt": 1_700_000_000_u64 }
+        }),
     );
 }
 
@@ -624,4 +663,302 @@ fn a_configuration_without_a_lock_sleep_delay_gets_the_default() {
     let config: DeviceConfig = serde_json::from_value(json).unwrap();
 
     assert_eq!(config.lock_sleep_seconds, 5);
+}
+
+#[test]
+fn git_messages_and_configuration() {
+    assert_wire_format(&ClientMessage::RefreshGit, &json!({ "type": "refreshGit" }));
+
+    let mut config = GitConfig::empty();
+    config.settings.credential_helper = GitCredentialHelper::Cache {
+        timeout_seconds: 900,
+    };
+    config.extra_settings.push(AdvancedSetting {
+        key: "push.default".into(),
+        value: "current".into(),
+        enabled: true,
+    });
+    let expected_config = json!({
+        "schemaVersion": 1,
+        "identity": { "name": "", "email": "" },
+        "signing": { "enabled": false, "format": "openPgp", "key": "" },
+        "settings": {
+            "defaultBranch": "",
+            "pull": "default",
+            "editor": "",
+            "credentialHelper": { "kind": "cache", "timeoutSeconds": 900 }
+        },
+        "aliases": [],
+        "folderIdentities": [],
+        "extraSettings": [{ "key": "push.default", "value": "current", "enabled": true }],
+        "revision": 0
+    });
+    assert_wire_format(
+        &ClientMessage::UpdateGit {
+            config: config.clone(),
+        },
+        &json!({ "type": "updateGit", "config": expected_config }),
+    );
+    assert_wire_format(
+        &ServerMessage::Git {
+            config,
+            system_entries: vec![GitSystemEntry {
+                key: "user.name".into(),
+                value: "Ada".into(),
+                origin: "~/.gitconfig".into(),
+            }],
+            git_available: true,
+        },
+        &json!({
+            "type": "git",
+            "config": expected_config,
+            "systemEntries": [
+                { "key": "user.name", "value": "Ada", "origin": "~/.gitconfig" }
+            ],
+            "gitAvailable": true
+        }),
+    );
+}
+
+const HEADSET: &str = "AC:80:0A:0B:2E:61";
+
+#[test]
+fn client_headset_requests() {
+    assert_wire_format(
+        &ClientMessage::SelectHeadset {
+            address: HEADSET.into(),
+        },
+        &json!({ "type": "selectHeadset", "address": HEADSET }),
+    );
+    assert_wire_format(
+        &ClientMessage::ReleaseHeadset {
+            address: HEADSET.into(),
+        },
+        &json!({ "type": "releaseHeadset", "address": HEADSET }),
+    );
+    assert_wire_format(
+        &ClientMessage::ResumeHeadset {
+            address: HEADSET.into(),
+        },
+        &json!({ "type": "resumeHeadset", "address": HEADSET }),
+    );
+}
+
+#[test]
+fn client_set_headset_ambient() {
+    assert_wire_format(
+        &ClientMessage::SetHeadsetAmbient {
+            address: HEADSET.into(),
+            ambient: AmbientSound {
+                mode: AmbientMode::NoiseCancelling,
+                level: 12,
+                focus_on_voice: true,
+            },
+        },
+        &json!({
+            "type": "setHeadsetAmbient",
+            "address": HEADSET,
+            "ambient": { "mode": "noiseCancelling", "level": 12, "focusOnVoice": true }
+        }),
+    );
+}
+
+#[test]
+fn client_set_headset_equalizer_by_preset_or_by_hand() {
+    assert_wire_format(
+        &ClientMessage::SetHeadsetEqualizer {
+            address: HEADSET.into(),
+            equalizer: EqualizerChange::Preset {
+                preset: EqualizerPreset::BassBoost,
+            },
+        },
+        &json!({
+            "type": "setHeadsetEqualizer",
+            "address": HEADSET,
+            "equalizer": { "type": "preset", "preset": "bassBoost" }
+        }),
+    );
+    assert_wire_format(
+        &ClientMessage::SetHeadsetEqualizer {
+            address: HEADSET.into(),
+            equalizer: EqualizerChange::Manual {
+                clear_bass: -3,
+                bands: [4, 3, 1, 2, -10],
+            },
+        },
+        &json!({
+            "type": "setHeadsetEqualizer",
+            "address": HEADSET,
+            "equalizer": { "type": "manual", "clearBass": -3, "bands": [4, 3, 1, 2, -10] }
+        }),
+    );
+}
+
+#[test]
+fn server_headsets() {
+    assert_wire_format(
+        &ServerMessage::Headsets {
+            headsets: vec![HeadsetInfo {
+                address: HEADSET.into(),
+                name: "WH-1000XM4".into(),
+            }],
+        },
+        &json!({
+            "type": "headsets",
+            "headsets": [{ "address": HEADSET, "name": "WH-1000XM4" }]
+        }),
+    );
+}
+
+#[test]
+fn server_headset_state_known_and_unknown() {
+    assert_wire_format(
+        &ServerMessage::HeadsetState {
+            address: HEADSET.into(),
+            state: HeadsetState {
+                link: HeadsetLink::Connected,
+                battery: Some(HeadsetBattery {
+                    percent: 60,
+                    charging: false,
+                }),
+                ambient: Some(AmbientSound {
+                    mode: AmbientMode::Ambient,
+                    level: 5,
+                    focus_on_voice: false,
+                }),
+                wind_reduction: true,
+                equalizer: Some(Equalizer {
+                    preset: EqualizerPreset::Speech,
+                    clear_bass: -10,
+                    bands: [4, 3, 1, 2, -10],
+                }),
+            },
+        },
+        &json!({
+            "type": "headsetState",
+            "address": HEADSET,
+            "state": {
+                "link": "connected",
+                "battery": { "percent": 60, "charging": false },
+                "ambient": { "mode": "ambient", "level": 5, "focusOnVoice": false },
+                "windReduction": true,
+                "equalizer": { "preset": "speech", "clearBass": -10, "bands": [4, 3, 1, 2, -10] }
+            }
+        }),
+    );
+    assert_wire_format(
+        &ServerMessage::HeadsetState {
+            address: HEADSET.into(),
+            state: HeadsetState::unknown(HeadsetLink::Cut),
+        },
+        &json!({
+            "type": "headsetState",
+            "address": HEADSET,
+            "state": { "link": "cut", "windReduction": false }
+        }),
+    );
+}
+
+#[test]
+fn headset_links_and_modes_are_camel_case() {
+    for (link, name) in [
+        (HeadsetLink::Idle, "idle"),
+        (HeadsetLink::Connecting, "connecting"),
+        (HeadsetLink::Connected, "connected"),
+        (HeadsetLink::Released, "released"),
+        (HeadsetLink::Cut, "cut"),
+    ] {
+        assert_eq!(serde_json::to_value(link).unwrap(), json!(name));
+    }
+    for (mode, name) in [
+        (AmbientMode::Off, "off"),
+        (AmbientMode::NoiseCancelling, "noiseCancelling"),
+        (AmbientMode::Ambient, "ambient"),
+        (AmbientMode::WindReduction, "windReduction"),
+    ] {
+        assert_eq!(serde_json::to_value(mode).unwrap(), json!(name));
+    }
+}
+
+#[test]
+fn an_equalizer_with_the_wrong_number_of_bands_is_not_a_message() {
+    let bad = json!({
+        "type": "setHeadsetEqualizer",
+        "address": HEADSET,
+        "equalizer": { "type": "manual", "clearBass": 0, "bands": [0, 0, 0, 0] }
+    });
+    assert!(serde_json::from_value::<ClientMessage>(bad).is_err());
+}
+
+#[test]
+fn ssh_messages_and_configuration() {
+    assert_wire_format(&ClientMessage::RefreshSsh, &json!({ "type": "refreshSsh" }));
+
+    let mut config = SshConfig::empty();
+    config.hosts.push(SshHost {
+        alias: "prod".into(),
+        host_name: "10.0.0.1".into(),
+        user: "deploy".into(),
+        port: Some(2222),
+        identity_file: "~/.ssh/id".into(),
+        proxy_jump: String::new(),
+        forward_agent: true,
+        enabled: true,
+        options: vec![AdvancedSetting {
+            key: "Compression".into(),
+            value: "yes".into(),
+            enabled: true,
+        }],
+    });
+    config.common_options.push(AdvancedSetting {
+        key: "ServerAliveInterval".into(),
+        value: "30".into(),
+        enabled: false,
+    });
+    let expected = json!({
+        "schemaVersion": 1,
+        "hosts": [{
+            "alias": "prod", "hostName": "10.0.0.1", "user": "deploy", "port": 2222,
+            "identityFile": "~/.ssh/id", "proxyJump": "", "forwardAgent": true, "enabled": true,
+            "options": [{ "key": "Compression", "value": "yes", "enabled": true }]
+        }],
+        "commonOptions": [{ "key": "ServerAliveInterval", "value": "30", "enabled": false }],
+        "revision": 0
+    });
+    assert_wire_format(
+        &ClientMessage::UpdateSsh {
+            config: config.clone(),
+        },
+        &json!({ "type": "updateSsh", "config": expected }),
+    );
+    assert_wire_format(
+        &ServerMessage::Ssh {
+            config,
+            system_hosts: vec![SshSystemHost {
+                alias: "web".into(),
+                host_name: String::new(),
+                user: String::new(),
+                port: None,
+                identity_file: String::new(),
+                proxy_jump: String::new(),
+                forward_agent: false,
+                options: vec![AdvancedSetting {
+                    key: "ProxyCommand".into(),
+                    value: "nc %h %p".into(),
+                    enabled: true,
+                }],
+                lost_options: vec!["identityfile".into()],
+            }],
+        },
+        &json!({
+            "type": "ssh",
+            "config": expected,
+            "systemHosts": [{
+                "alias": "web", "hostName": "", "user": "", "port": null,
+                "identityFile": "", "proxyJump": "", "forwardAgent": false,
+                "options": [{ "key": "ProxyCommand", "value": "nc %h %p", "enabled": true }],
+                "lostOptions": ["identityfile"]
+            }]
+        }),
+    );
 }

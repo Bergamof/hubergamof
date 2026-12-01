@@ -4,12 +4,19 @@ import type { CatalogModule } from "./CatalogModule";
 import type { DeviceConfig } from "./DeviceConfig";
 import type { DeviceInfo } from "./DeviceInfo";
 import type { ErrorCode } from "./ErrorCode";
+import type { GitConfig } from "./GitConfig";
+import type { GitSystemEntry } from "./GitSystemEntry";
+import type { HeadsetInfo } from "./HeadsetInfo";
+import type { HeadsetState } from "./HeadsetState";
 import type { LiveState } from "./LiveState";
-import type { MouseBattery } from "./MouseBattery";
+import type { MachineConfig } from "./MachineConfig";
 import type { MouseConfig } from "./MouseConfig";
 import type { MouseInfo } from "./MouseInfo";
 import type { MouseProblem } from "./MouseProblem";
 import type { RadialMenuConfig } from "./RadialMenuConfig";
+import type { SshConfig } from "./SshConfig";
+import type { SshSystemHost } from "./SshSystemHost";
+import type { SystemAlias } from "./SystemAlias";
 import type { UpdateSettings } from "./UpdateSettings";
 import type { UpdateStatus } from "./UpdateStatus";
 
@@ -44,11 +51,19 @@ serial: string,
 /**
  * The settings the mouse refused.
  */
-problems: Array<MouseProblem>, 
+problems: Array<MouseProblem>, } | { "type": "headsets", 
 /**
- * Its battery, once read; absent while unknown.
+ * Connected headphones.
  */
-battery?: MouseBattery | null, } | { "type": "radialMenu", 
+headsets: Array<HeadsetInfo>, } | { "type": "headsetState", 
+/**
+ * Bluetooth address of the headphones.
+ */
+address: string, 
+/**
+ * What is known of them.
+ */
+state: HeadsetState, } | { "type": "radialMenu", 
 /**
  * Current configuration.
  */
@@ -56,7 +71,36 @@ config: RadialMenuConfig, } | { "type": "applicationModules",
 /**
  * One entry per module.
  */
-modules: Array<ApplicationModuleView>, } | { "type": "locked", 
+modules: Array<ApplicationModuleView>, } | { "type": "machine", 
+/**
+ * Current configuration.
+ */
+config: MachineConfig, 
+/**
+ * Aliases of the shell startup files, not managed by HuBergamof.
+ */
+systemAliases: Array<SystemAlias>, } | { "type": "git", 
+/**
+ * Current configuration.
+ */
+config: GitConfig, 
+/**
+ * Values HuBergamof manages that Git also finds elsewhere.
+ */
+systemEntries: Array<GitSystemEntry>, 
+/**
+ * Whether the `git` program was found: without it nothing can be read
+ * from the computer.
+ */
+gitAvailable: boolean, } | { "type": "ssh", 
+/**
+ * Current configuration.
+ */
+config: SshConfig, 
+/**
+ * Hosts of `~/.ssh/config` that HuBergamof does not manage.
+ */
+systemHosts: Array<SshSystemHost>, } | { "type": "locked", 
 /**
  * `true` while the computer is locked.
  */

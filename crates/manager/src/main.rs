@@ -14,14 +14,24 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use clap::{Parser, Subcommand};
+use hubergamof_headset::simulated::SimulatedHeadset;
 use hubergamof_manager::config_store::ConfigStore;
 use hubergamof_manager::device::hardware::{HOTPLUG_POLL_INTERVAL, HardwareHotplug};
 use hubergamof_manager::device::virtual_deck::{DEMO_SERIAL, VirtualDevices, virtual_plus_info};
 use hubergamof_manager::device::{self, DeviceDiscovery};
-use hubergamof_manager::engine::{EngineRegistry, EngineServices, Supervisor};
+use hubergamof_manager::engine::{EngineRegistry, EngineServices, Supervisor, first_radial_items};
 use hubergamof_manager::file_chooser::{FilePicker, PortalFilePicker, SimulatedFilePicker};
 use hubergamof_manager::haptics::{HapticOutput, HapticRelay};
+use hubergamof_manager::headset_control::HubControl;
+use hubergamof_manager::headset_engine::{
+    HeadsetSupervisor, SCAN_INTERVAL as HEADSET_SCAN_INTERVAL,
+};
+use hubergamof_manager::headset_hub::HeadsetHub;
+use hubergamof_manager::headset_source::{BluezSource, HeadsetSource, SimulatedSource};
 use hubergamof_manager::launcher::{self, Outcome, SystemdUserService, XdgOpen};
+use hubergamof_manager::machine::git::{GitConfigHub, GitFiles};
+use hubergamof_manager::machine::ssh::{SshConfigHub, SshFiles};
+use hubergamof_manager::machine::{MachineHub, MachineShell};
 use hubergamof_manager::module_host::{HostServices, ModuleHost};
 use hubergamof_manager::mouse_actions::ButtonActions;
 use hubergamof_manager::mouse_engine::{HidrawSource, MouseSupervisor, SCAN_INTERVAL};
@@ -29,8 +39,9 @@ use hubergamof_manager::mouse_hub::{MouseHub, MouseRegistration};
 use hubergamof_manager::radial::{
     self,
     actions::ModuleActions,
-    looks::{Looks, Statuses},
+    looks::{Items, Looks, PetalNotes},
     service::{Presentation, RadialService},
+    window::PetalNote,
 };
 use hubergamof_manager::render::Renderer;
 use hubergamof_manager::screen_lock::{LogindScreenLock, NoScreenLock, ScreenLock};
@@ -45,18 +56,21 @@ use hubergamof_manager::update::{
     MemoryPolicyStore, PackageInstaller, SimulatedInstaller, SimulatedReleases, SocketChannel,
     SystemPackages, UnsupportedInstaller, UpdateHandle, UpdateParts, UpdatePolicy, Version, wire,
 };
+use hubergamof_modules::headphones::NoHeadset;
 use hubergamof_modules::teams;
 use hubergamof_modules::{BuiltinServices, builtin_registry_with};
 use hubergamof_mouse::diagnostics::{self, Action, parse_waveform};
 use hubergamof_protocol::CatalogModule;
 use hubergamof_protocol::{
-    DPI_RANGE, DPI_STEP, HapticLevel, HapticWaveform, MouseBattery, MouseInfo, MouseModel,
-    WHEEL_THRESHOLD_RANGE, WheelMode,
+    DPI_RANGE, DPI_STEP, HapticLevel, HapticWaveform, HeadsetInfo, MouseBattery, MouseInfo,
+    MouseModel, WHEEL_THRESHOLD_RANGE, WheelMode,
 };
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tracing_subscriber::EnvFilter;
+
+mod headset_test;
 
 /// Port of the local web UI and WebSocket server.
 const DEFAULT_PORT: u16 = 7878;
@@ -121,6 +135,11 @@ struct Cli {
     #[arg(long)]
     no_mice: bool,
 
+    /// Do not look for Sony headphones: no Bluetooth is touched and the
+    /// interface does not offer them.
+    #[arg(long)]
+    no_headsets: bool,
+
     /// Never look for a newer release: the manager then makes no connection
     /// to the Internet at all.
     #[arg(long)]
@@ -166,6 +185,21 @@ enum Command {
         model: Option<MouseModelArg>,
         #[command(subcommand)]
         action: MouseTestAction,
+    },
+
+    /// Try Sony headphones (WH-1000XM4) through BlueZ: read their state, listen
+    /// to what they announce, or change the ambient sound. The headphones must
+    /// be paired and no other app (Sony's, on a phone) should be connected to
+    /// their settings channel.
+    HeadsetTest {
+        /// Which headphones, when more than one is paired.
+        #[arg(long, global = true, value_parser = headset_test::parse_address)]
+        address: Option<String>,
+        /// The data type of the frames sent.
+        #[arg(long, global = true, value_enum, default_value_t = headset_test::DataKindArg::Mdr)]
+        data_type: headset_test::DataKindArg,
+        #[command(subcommand)]
+        action: headset_test::HeadsetTestAction,
     },
 
     /// Show the radial menu for a few seconds over the desktop (Wayland with
@@ -383,6 +417,7 @@ async fn main() -> Result<()> {
             Command::Open
             | Command::InstallExtension { .. }
             | Command::MouseTest { .. }
+            | Command::HeadsetTest { .. }
             | Command::RadialPreview { .. },
         )
         | None => LogOutput::Stdout,
@@ -392,6 +427,11 @@ async fn main() -> Result<()> {
         Some(Command::NativeHost { origin }) => exit_with(run_native_host(&origin).await),
         Some(Command::InstallExtension { browser }) => install_extension(browser),
         Some(Command::MouseTest { model, action }) => run_mouse_test(model, action.into()).await,
+        Some(Command::HeadsetTest {
+            address,
+            data_type,
+            action,
+        }) => headset_test::run(address, data_type, action, termination_requested()).await,
         Some(Command::RadialPreview { seconds }) => run_radial_preview(seconds).await,
         None => run_manager(cli).await,
     }
@@ -566,7 +606,7 @@ async fn run_manager(cli: Cli) -> Result<()> {
 
     // The mice, started after the devices, play their haptic events.
     let haptics = Arc::new(HapticRelay::new());
-    let mut services = real_services(&cli, Arc::clone(&haptics) as Arc<dyn HapticOutput>)?;
+    let (mut services, headsets) = real_services(&cli, haptics.clone(), stopping.clone())?;
     let catalog = catalog_of(&services).await?;
     let store = services.store.clone();
     let renderer = Arc::clone(&services.renderer);
@@ -587,12 +627,16 @@ async fn run_manager(cli: Cli) -> Result<()> {
         engines: supervisor.engines(),
         catalog,
         simulated_input: simulated_input(cli.demo),
-        store,
+        store: store.clone(),
         renderer,
         file_picker: file_picker(cli.file_chooser_answer.clone()),
         updates: updates.clone(),
         mice: mouse_hub,
+        headsets,
         application: Some(host.clone()),
+        machine: start_machine(cli.demo, store.clone())?,
+        git: start_git(cli.demo, store.clone())?,
+        ssh: start_ssh(cli.demo, store.clone())?,
         screen_lock,
     };
     let server = match Server::bind(
@@ -629,18 +673,15 @@ async fn run_manager(cli: Cli) -> Result<()> {
     if !cli.demo {
         tokio::spawn(report_first_scan(discovery.clone()));
     }
-    let tray = if cli.no_tray {
-        None
-    } else {
-        TrayIcon::start(
-            url,
-            &discovery,
-            supervisor.engines(),
-            updates,
-            quit_on(shutdown.clone()),
-        )
-        .await
-    };
+    let tray = start_tray(
+        &cli,
+        url,
+        &discovery,
+        supervisor.engines(),
+        updates,
+        &shutdown,
+    )
+    .await;
 
     let outcome = wait_for_stop(&mut terminate, &mut hangup, stopping, &mut server_task).await;
     tracing::info!("shutting down");
@@ -715,16 +756,28 @@ async fn stop_host(host: &ModuleHost, task: &mut tokio::task::JoinHandle<()>) {
     }
 }
 
-/// What the modules of the application say under their names in the menu,
-/// read from what the application shows.
-fn petal_statuses(host: &ModuleHost) -> Statuses {
+/// What the modules of the application say on their petals in the menu (a status under the
+/// name, a badge on the icon), read from what the application shows.
+fn petal_notes(host: &ModuleHost) -> PetalNotes {
     let views = host.views();
-    Statuses::new(move |kind| {
+    PetalNotes::new(move |kind| {
         views
             .borrow()
             .get(kind)
-            .and_then(|view| view.radial_status.clone())
+            .map(|view| PetalNote {
+                status: view.radial_status.clone(),
+                badge: view.radial_badge,
+            })
+            .unwrap_or_default()
     })
+}
+
+/// What the modules offer around their petals in the menu: a device that
+/// holds the module first, the application otherwise, like the actions.
+fn petal_items(engines: &EngineRegistry, host: &ModuleHost) -> Items {
+    let engines = engines.clone();
+    let host = host.clone();
+    Items::new(move |kind| first_radial_items(&engines, &host, kind))
 }
 
 /// The mouse hub, and the mice it lists: the real ones unless `--no-mice`, a simulated one with `--demo`.
@@ -775,15 +828,19 @@ fn start_served_mice(
                 &tokio::runtime::Handle::current(),
                 Arc::clone(&services.registry),
             );
-            move |entry| {
+            move |entry, action| {
                 // The action runs on its own: the menu does not wait for it.
-                let _ = module_actions.run(entry);
+                let _ = match action {
+                    Some(action) => module_actions.run_action(&entry.module, action),
+                    None => module_actions.run(entry),
+                };
             }
         },
         Presentation {
             feel: Arc::new(hub.clone()),
             looks: Looks::of_modules(&services.registry, &services.renderer),
-            statuses: petal_statuses(host),
+            notes: petal_notes(host),
+            items: petal_items(engines, host),
         },
     );
     let actions = actions.with_radial(menu.handle());
@@ -795,6 +852,83 @@ fn start_served_mice(
         SCAN_INTERVAL,
     );
     MiceService { supervisor, menu }
+}
+
+/// The machine: the shell files of the user, or with `--demo` those of a
+/// temporary home folder, so that the real startup files are never touched.
+fn start_machine(demo: bool, store: ConfigStore) -> Result<MachineHub> {
+    if demo {
+        MachineHub::demo(store).context("cannot create the demo home folder")
+    } else {
+        Ok(MachineHub::new(store, MachineShell::of_current_user()))
+    }
+}
+
+/// The icon in the notification area, unless `--no-tray`: it opens the interface at `url`
+/// and quits the manager through `shutdown`.
+async fn start_tray(
+    cli: &Cli,
+    url: String,
+    discovery: &DeviceDiscovery,
+    engines: EngineRegistry,
+    updates: UpdateHandle,
+    shutdown: &watch::Sender<bool>,
+) -> Option<TrayIcon> {
+    if cli.no_tray {
+        return None;
+    }
+    TrayIcon::start(url, discovery, engines, updates, quit_on(shutdown.clone())).await
+}
+
+/// The Git configuration: the files of the user, or with `--demo` those of a
+/// temporary home folder, so that the real ones are never touched.
+fn start_git(demo: bool, store: ConfigStore) -> Result<GitConfigHub> {
+    if demo {
+        GitConfigHub::demo(store).context("cannot create the demo home folder")
+    } else {
+        Ok(GitConfigHub::new(store, GitFiles::of_current_user()))
+    }
+}
+
+/// The SSH hosts: the files of the user, or with `--demo` those of a temporary
+/// home folder, so that the real ones are never touched.
+fn start_ssh(demo: bool, store: ConfigStore) -> Result<SshConfigHub> {
+    if demo {
+        SshConfigHub::demo(store).context("cannot create the demo home folder")
+    } else {
+        Ok(SshConfigHub::new(store, SshFiles::of_current_user()))
+    }
+}
+
+/// Address and name of the headphones `--demo` lists (an address of the range
+/// reserved for documentation).
+const SIMULATED_HEADSET: (&str, &str) = ("00:00:5E:00:53:01", "WH-1000XM4 (démo)");
+
+/// The Sony headphones: those BlueZ lists as connected, or with `--demo`
+/// simulated ones, so that no Bluetooth is touched. Nothing with
+/// `--no-headsets`.
+fn start_headsets(cli: &Cli, mut stopping: watch::Receiver<bool>) -> Option<HeadsetHub> {
+    if cli.no_headsets {
+        return None;
+    }
+    let source: Arc<dyn HeadsetSource> = if cli.demo {
+        let (address, name) = SIMULATED_HEADSET;
+        let info = HeadsetInfo {
+            address: address.into(),
+            name: name.into(),
+        };
+        Arc::new(SimulatedSource::new(vec![(info, SimulatedHeadset::new())]))
+    } else {
+        Arc::new(BluezSource::default())
+    };
+    let (hub, requests) = HeadsetHub::new();
+    let supervisor = HeadsetSupervisor::start(source, hub.clone(), requests, HEADSET_SCAN_INTERVAL);
+    // Closes the links when the manager stops.
+    tokio::spawn(async move {
+        let _ = stopping.wait_for(|stopping| *stopping).await;
+        supervisor.shutdown().await;
+    });
+    Some(hub)
 }
 
 /// The mice `--demo` lists, with the serial of each.
@@ -833,6 +967,7 @@ fn register_simulated_mice(hub: &MouseHub, store: &ConfigStore) -> Result<Vec<Mo
                     model,
                     display_name: model.display_name().to_owned(),
                     capabilities: model.capabilities(),
+                    battery: None,
                 },
                 config,
             );
@@ -919,9 +1054,11 @@ fn demo_update_parts(current: Version) -> UpdateParts {
         // On request only, so that the interface shows the release first.
         policy: Arc::new(MemoryPolicyStore::holding(UpdatePolicy {
             auto_install: false,
+            ..UpdatePolicy::default()
         })),
         current,
         first_delay: Duration::ZERO,
+        now: update::system_seconds,
     }
 }
 
@@ -935,6 +1072,7 @@ fn system_update_parts(
         policy: Arc::new(FilePolicyStore::in_dir(config_dir)),
         current,
         first_delay: FIRST_CHECK_DELAY,
+        now: update::system_seconds,
     })
 }
 
@@ -1054,14 +1192,27 @@ async fn catalog_of(services: &EngineServices) -> Result<Arc<[CatalogModule]>> {
 }
 
 /// The services of the engines for this run (simulated ones with `--demo`).
-fn real_services(cli: &Cli, haptics: Arc<dyn HapticOutput>) -> Result<EngineServices> {
-    services(
+fn real_services(
+    cli: &Cli,
+    haptics: Arc<dyn HapticOutput>,
+    stopping: watch::Receiver<bool>,
+) -> Result<(EngineServices, Option<HeadsetHub>)> {
+    // Before the modules: the headphones module drives the hub.
+    let headsets = start_headsets(cli, stopping);
+    let mut builtins = builtin_services(cli.demo);
+    if let Some(hub) = headsets.clone() {
+        builtins.headset = HubControl::start(hub);
+    } else if cli.no_headsets {
+        builtins.headset = Arc::new(NoHeadset::default());
+    }
+    let services = services(
         &cli.config_dir,
-        builtin_services(cli.demo),
+        builtins,
         system_probe(cli.demo),
         screen_lock(cli.demo),
         haptics,
-    )
+    )?;
+    Ok((services, headsets))
 }
 
 fn services(
@@ -1241,6 +1392,27 @@ mod tests {
         assert!(Cli::try_parse_from(["hubergamof", "--mice", "--no-mice"]).is_err());
     }
 
+    #[tokio::test]
+    async fn headphones_are_simulated_by_the_demo_and_refused_by_the_option() {
+        let (_stop, stopping) = watch::channel(false);
+        let cli = |args: &[&str]| {
+            let mut all = vec!["hubergamof"];
+            all.extend_from_slice(args);
+            Cli::try_parse_from(all).unwrap()
+        };
+        let hub = start_headsets(&cli(&["--demo"]), stopping.clone()).expect("served");
+        let listed = tokio::time::timeout(
+            Duration::from_secs(5),
+            hub.subscribe_headsets().wait_for(|list| !list.is_empty()),
+        )
+        .await
+        .expect("the demo lists its headphones")
+        .unwrap()
+        .clone();
+        assert_eq!(listed[0].address, SIMULATED_HEADSET.0);
+        assert!(start_headsets(&cli(&["--demo", "--no-headsets"]), stopping).is_none());
+    }
+
     #[test]
     fn mouse_test_actions_are_parsed() {
         let parse = |args: &[&str]| {
@@ -1391,8 +1563,7 @@ mod tests {
         config.pointer.dpi = 800;
         let saved = hub.update_mouse(serial, config).unwrap();
         assert_eq!(saved.pointer.dpi, 800);
-        let mut status = hub.subscribe_status(serial).unwrap();
-        assert!(status.borrow_and_update().battery.is_some());
+        assert!(hub.mice().iter().all(|mouse| mouse.battery.is_some()));
         drop(listed);
         assert_eq!(hub.mice().len(), 0);
         // The next run of the demo finds what the interface saved.

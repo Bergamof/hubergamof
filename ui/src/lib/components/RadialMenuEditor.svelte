@@ -121,8 +121,9 @@ on each does, and how it opens. The manager only accepts between {@link MIN_SHOW
 						</span>
 					</Switch>
 				</span>
-				<label class="sr-only" for="{uid}-primary-{entry.module}">Action du clic sur : {name}</label
-				>
+				<label class="sr-only" for="{uid}-primary-{entry.module}">
+					Action du clic sur : {name}
+				</label>
 				<select
 					id="{uid}-primary-{entry.module}"
 					class="field w-auto max-w-full"
@@ -151,23 +152,29 @@ on each does, and how it opens. The manager only accepts between {@link MIN_SHOW
 						class="secondary-button aria-disabled:opacity-50"
 						aria-disabled={index === 0}
 						aria-label="Monter : {name}"
-						onclick={() => move(entry.module, name, -1)}>↑</button
+						onclick={() => move(entry.module, name, -1)}
 					>
+						↑
+					</button>
 					<button
 						type="button"
 						class="secondary-button aria-disabled:opacity-50"
 						aria-disabled={index === menu.entries.length - 1}
 						aria-label="Descendre : {name}"
-						onclick={() => move(entry.module, name, 1)}>↓</button
+						onclick={() => move(entry.module, name, 1)}
 					>
+						↓
+					</button>
 					<button
 						type="button"
 						class="secondary-button aria-disabled:opacity-50"
 						aria-disabled={isLastShown(entry.module)}
 						aria-describedby={isLastShown(entry.module) ? `${uid}-count` : undefined}
 						aria-label="Retirer : {name}"
-						onclick={() => void remove(entry.module, name)}>Retirer</button
+						onclick={() => void remove(entry.module, name)}
 					>
+						Retirer
+					</button>
 				</span>
 			</li>
 		{/each}

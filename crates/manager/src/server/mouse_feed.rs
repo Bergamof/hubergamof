@@ -7,24 +7,11 @@ use hubergamof_protocol::{
 };
 use tokio::sync::watch;
 
-use super::errors::client_message;
+use super::errors::Failure;
 use crate::mouse_hub::MouseHub;
 
-/// A request that failed, to report as an `error`.
-#[derive(Debug)]
-pub(super) struct Failure {
-    pub(super) code: ErrorCode,
-    pub(super) message: String,
-}
-
-impl Failure {
-    fn of(code: ErrorCode, detail: impl Into<String>) -> Self {
-        Self {
-            code,
-            message: client_message(code, detail, "mouse request"),
-        }
-    }
-}
+/// What a failure of a request about the mice is logged as.
+const CONTEXT: &str = "mouse request";
 
 /// The mouse a client follows.
 struct Selected {
@@ -89,6 +76,7 @@ impl MouseFeed {
             return Err(Failure::of(
                 ErrorCode::UnknownDevice,
                 "no connected mouse with this serial",
+                CONTEXT,
             ));
         };
         let message = ServerMessage::MouseConfig {
@@ -153,7 +141,7 @@ impl MouseFeed {
         self.hub
             .try_waveform(serial, waveform)
             .map(|()| Vec::new())
-            .map_err(|error| Failure::of(error.error_code(), error.to_string()))
+            .map_err(|error| Failure::of(error.error_code(), error.to_string(), CONTEXT))
     }
 
     /// Saves the radial menu, like [`MouseFeed::update_mouse`].
@@ -175,11 +163,10 @@ impl MouseFeed {
 }
 
 fn status_message(selected: &mut Selected) -> ServerMessage {
-    let MouseStatus { problems, battery } = selected.status.borrow_and_update().clone();
+    let MouseStatus { problems } = selected.status.borrow_and_update().clone();
     ServerMessage::MouseStatus {
         serial: selected.serial.clone(),
         problems,
-        battery,
     }
 }
 
@@ -237,8 +224,8 @@ async fn blocking<T: Send + 'static>(
     operation: impl FnOnce() -> Result<T, (ErrorCode, String)> + Send + 'static,
 ) -> Result<T, Failure> {
     match tokio::task::spawn_blocking(operation).await {
-        Ok(result) => result.map_err(|(code, detail)| Failure::of(code, detail)),
-        Err(error) => Err(Failure::of(ErrorCode::Internal, error.to_string())),
+        Ok(result) => result.map_err(|(code, detail)| Failure::of(code, detail, CONTEXT)),
+        Err(error) => Err(Failure::of(ErrorCode::Internal, error.to_string(), CONTEXT)),
     }
 }
 
@@ -247,7 +234,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use hubergamof_protocol::{MouseBattery, MouseModel};
+    use hubergamof_protocol::MouseModel;
 
     use super::*;
     use crate::config_store::ConfigStore;
@@ -270,6 +257,7 @@ mod tests {
                 model,
                 display_name: model.display_name().to_owned(),
                 capabilities: model.capabilities(),
+                battery: None,
             },
             MouseConfig::default_for(serial, model),
         )
@@ -343,41 +331,13 @@ mod tests {
                 model,
                 display_name: model.display_name().to_owned(),
                 capabilities: model.capabilities(),
+                battery: None,
             },
             MouseConfig::default_for(SERIAL, model),
         );
         let feed = MouseFeed::new(&hub);
         let failure = feed.play_haptic(SERIAL, HapticWaveform::Knock).unwrap_err();
         assert_eq!(failure.code, ErrorCode::InvalidInput);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn the_battery_of_the_selected_mouse_is_sent_when_it_is_read_and_when_it_is_lost() {
-        let (_dir, hub) = hub();
-        let registration = connect(&hub, SERIAL);
-        let mut feed = MouseFeed::new(&hub);
-        feed.select(SERIAL).unwrap();
-        let status = feed.status().expect("the status of the selected mouse");
-        assert!(matches!(
-            status,
-            ServerMessage::MouseStatus { battery: None, .. }
-        ));
-        let battery = MouseBattery {
-            percent: 64,
-            charging: true,
-        };
-        registration.status_reporter().report_battery(Some(battery));
-        let Some(ServerMessage::MouseStatus { battery: sent, .. }) = feed.next_change().await
-        else {
-            panic!("the battery was not sent");
-        };
-        assert_eq!(sent, Some(battery));
-        registration.status_reporter().report_battery(None);
-        let Some(ServerMessage::MouseStatus { battery: sent, .. }) = feed.next_change().await
-        else {
-            panic!("the lost battery was not sent");
-        };
-        assert_eq!(sent, None);
     }
 
     #[tokio::test(start_paused = true)]
@@ -556,6 +516,7 @@ mod tests {
                 model: MouseModel::MxMaster4,
                 display_name: String::new(),
                 capabilities: MouseModel::MxMaster4.capabilities(),
+                battery: None,
             }],
         };
         assert_eq!(answers(1, 1, message), [message(1)]);

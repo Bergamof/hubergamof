@@ -11,11 +11,19 @@ use async_trait::async_trait;
 use axum::body::Body;
 use axum::http::{Request, Response, StatusCode};
 use futures_util::{SinkExt as _, StreamExt as _};
+use hubergamof_headset::payload::AmbientMode as WireMode;
+use hubergamof_headset::simulated::SimulatedHeadset;
 use hubergamof_manager::config_store::ConfigStore;
 use hubergamof_manager::device::DeviceDiscovery;
 use hubergamof_manager::device::virtual_deck::{DEMO_SERIAL, VirtualDevices, virtual_plus_info};
 use hubergamof_manager::engine::{EngineServices, Supervisor};
 use hubergamof_manager::file_chooser::NoFilePicker;
+use hubergamof_manager::headset_engine::HeadsetSupervisor;
+use hubergamof_manager::headset_hub::HeadsetHub;
+use hubergamof_manager::headset_source::SimulatedSource;
+use hubergamof_manager::machine::git::{GitConfigHub, GitFiles};
+use hubergamof_manager::machine::ssh::{SshConfigHub, SshFiles};
+use hubergamof_manager::machine::{MachineHub, MachineShell};
 use hubergamof_manager::module_host::{HostServices, ModuleHost};
 use hubergamof_manager::mouse_hub::MouseHub;
 use hubergamof_manager::render::Renderer;
@@ -35,9 +43,11 @@ use hubergamof_module_api::{
 };
 use hubergamof_modules::{BuiltinServices, builtin_registry_with};
 use hubergamof_protocol::{
-    ClientMessage, DeviceConfig, ErrorCode, InstallSupport, LiveState, ModuleInstance, MouseConfig,
-    MouseInfo, MouseModel, MouseProblem, RadialMenuConfig, ServerMessage, UpdateSettings,
-    UpdateStatus,
+    AmbientMode, AmbientSound, ClientMessage, DeviceConfig, EqualizerChange, EqualizerPreset,
+    ErrorCode, GitAlias, GitConfig, GitSystemEntry, HeadsetInfo, HeadsetLink, HeadsetState,
+    InstallSupport, LiveState, MachineConfig, ModuleInstance, MouseConfig, MouseInfo, MouseModel,
+    MouseProblem, RadialMenuConfig, ServerMessage, ShellAlias, SshConfig, SshHost, SshSystemHost,
+    SystemAlias, UpdateSettings, UpdateStatus,
 };
 use serde_json::Value;
 use tempfile::TempDir;
@@ -140,6 +150,8 @@ impl ModuleFactory for CounterFactory {
 /// Engines for virtual devices, the demo device attached.
 struct Devices {
     _dir: TempDir,
+    /// The home folder whose shell files the machine reads and writes.
+    home: TempDir,
     discovery: DeviceDiscovery,
     supervisor: Supervisor,
     decks: VirtualDevices,
@@ -169,6 +181,16 @@ impl Devices {
         let supervisor = Supervisor::start(&discovery, services);
         let decks = VirtualDevices::new(discovery.clone());
         let _deck = decks.attach(virtual_plus_info(DEMO_SERIAL));
+        let home = tempfile::tempdir().unwrap();
+        let machine = MachineHub::new(
+            store.clone(),
+            Some(MachineShell::new(home.path().to_owned())),
+        );
+        let git = GitConfigHub::new(
+            store.clone(),
+            Some(GitFiles::new(home.path().to_owned(), false)),
+        );
+        let ssh = SshConfigHub::new(store.clone(), Some(SshFiles::new(home.path().to_owned())));
         let context = ServerContext {
             discovery: discovery.clone(),
             engines: supervisor.engines(),
@@ -179,11 +201,16 @@ impl Devices {
             file_picker: Arc::new(NoFilePicker),
             updates: UpdateHandle::inactive(),
             mice: MouseHub::new(store.clone()).unwrap(),
+            headsets: None,
             application: None,
+            machine,
+            git,
+            ssh,
             screen_lock: Arc::new(hubergamof_manager::screen_lock::NoScreenLock),
         };
         Self {
             _dir: dir,
+            home,
             discovery,
             supervisor,
             decks,
@@ -645,6 +672,7 @@ async fn clients_are_greeted_with_devices_and_catalog() {
         ServerMessage::UpdateSettings {
             settings: UpdateSettings {
                 auto_install: true,
+                check_daily: false,
                 install_support: InstallSupport::Unpackaged,
             }
         }
@@ -711,6 +739,7 @@ fn connect_mouse(
             model,
             display_name: model.display_name().to_owned(),
             capabilities: model.capabilities(),
+            battery: None,
         },
         MouseConfig::default_for(serial, model),
     )
@@ -1157,9 +1186,13 @@ async fn server_with_updates(auto_install: bool) -> (Running, watch::Sender<bool
     let parts = UpdateParts {
         source: Arc::new(SimulatedReleases::announcing(Version::new(999, 0, 0))),
         installer: Arc::new(SimulatedInstaller::succeeding()),
-        policy: Arc::new(MemoryPolicyStore::holding(UpdatePolicy { auto_install })),
+        policy: Arc::new(MemoryPolicyStore::holding(UpdatePolicy {
+            auto_install,
+            ..UpdatePolicy::default()
+        })),
         current: Version::new(1, 0, 0),
         first_delay: Duration::from_secs(3600),
+        now: || 1_700_000_000,
     };
     let (updates, _task) = update::start(parts, stopping);
     devices.context.updates = updates;
@@ -1197,6 +1230,29 @@ async fn clients_follow_the_update_check_and_can_ask_for_one() {
         })
         .await;
     assert_eq!(status, available);
+    stop.send_replace(true);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn clients_choose_whether_the_release_is_checked_every_day() {
+    let (server, stop) = server_with_updates(false).await;
+    let mut client = server.connect().await;
+    let mut observer = server.connect().await;
+    client
+        .send(&ClientMessage::SetUpdateCheck { enabled: false })
+        .await;
+    for watcher in [&mut client, &mut observer] {
+        let settings = watcher
+            .receive_until(|message| match message {
+                ServerMessage::UpdateSettings { settings } if !settings.check_daily => {
+                    Some(settings)
+                }
+                _ => None,
+            })
+            .await;
+        assert!(!settings.auto_install);
+    }
     stop.send_replace(true);
     server.stop().await;
 }
@@ -1291,6 +1347,267 @@ async fn pomodoro_view(client: &mut Client) -> hubergamof_protocol::ApplicationM
         .await
 }
 
+/// The next `machine` message: its configuration and system aliases.
+async fn next_machine(client: &mut Client) -> (MachineConfig, Vec<SystemAlias>) {
+    client
+        .receive_until(|message| match message {
+            ServerMessage::Machine {
+                config,
+                system_aliases,
+            } => Some((config, system_aliases)),
+            _ => None,
+        })
+        .await
+}
+
+fn shell_alias(name: &str, command: &str) -> ShellAlias {
+    ShellAlias {
+        name: name.into(),
+        command: command.into(),
+        enabled: true,
+    }
+}
+
+#[tokio::test]
+async fn the_machine_is_read_on_request_and_updates_reach_every_client() {
+    let server = Running::start().await;
+    let home = server.devices.home.path().to_owned();
+    std::fs::write(home.join(".bashrc"), "alias gs='git status'\n").unwrap();
+    let mut author = server.connect().await;
+    let mut other = server.connect().await;
+
+    author.send(&ClientMessage::RefreshMachine).await;
+    let (config, system) = next_machine(&mut author).await;
+    assert_eq!(config, MachineConfig::empty());
+    assert_eq!(system.len(), 1);
+    assert_eq!(
+        (system[0].name.as_str(), system[0].source.as_str()),
+        ("gs", ".bashrc")
+    );
+
+    let mut wanted = config.clone();
+    wanted.aliases.push(shell_alias("ll", "ls -la"));
+    author
+        .send(&ClientMessage::UpdateMachine {
+            config: wanted.clone(),
+        })
+        .await;
+    for client in [&mut author, &mut other] {
+        let (saved, system) = next_machine(client).await;
+        assert_eq!(saved.revision, 1);
+        assert_eq!(saved.aliases, wanted.aliases);
+        assert_eq!(system.len(), 1, "the managed alias is not a system one");
+    }
+    let managed = std::fs::read_to_string(home.join(".config/hubergamof/aliases.sh")).unwrap();
+    assert!(managed.contains("alias ll='ls -la'"));
+    assert!(
+        std::fs::read_to_string(home.join(".bashrc"))
+            .unwrap()
+            .contains("hubergamof")
+    );
+    assert!(!home.join(".zshrc").exists());
+
+    // Based on the old revision: refused, nothing told.
+    author
+        .send(&ClientMessage::UpdateMachine { config: wanted })
+        .await;
+    assert_eq!(expect_error(&mut author).await, ErrorCode::StaleRevision);
+
+    // Invalid: refused.
+    let mut invalid = next_revision(&mut author).await;
+    invalid.aliases.push(shell_alias("bad name", "ls"));
+    author
+        .send(&ClientMessage::UpdateMachine { config: invalid })
+        .await;
+    assert_eq!(expect_error(&mut author).await, ErrorCode::InvalidConfig);
+    server.stop().await;
+}
+
+/// The next `git` message: its configuration, the values found elsewhere and
+/// whether `git` ran.
+async fn next_git(client: &mut Client) -> (GitConfig, Vec<GitSystemEntry>, bool) {
+    client
+        .receive_until(|message| match message {
+            ServerMessage::Git {
+                config,
+                system_entries,
+                git_available,
+            } => Some((config, system_entries, git_available)),
+            _ => None,
+        })
+        .await
+}
+
+fn git_alias(name: &str, command: &str) -> GitAlias {
+    GitAlias {
+        name: name.into(),
+        command: command.into(),
+        enabled: true,
+    }
+}
+
+#[tokio::test]
+async fn the_git_configuration_is_read_on_request_and_updates_reach_every_client() {
+    let server = Running::start().await;
+    let home = server.devices.home.path().to_owned();
+    std::fs::write(home.join(".gitconfig"), "[user]\n\tname = Existing\n").unwrap();
+    let mut author = server.connect().await;
+    let mut other = server.connect().await;
+
+    author.send(&ClientMessage::RefreshGit).await;
+    let (config, found, available) = next_git(&mut author).await;
+    assert_eq!(config, GitConfig::empty());
+    assert!(available);
+    assert_eq!(
+        (found[0].key.as_str(), found[0].value.as_str()),
+        ("user.name", "Existing")
+    );
+
+    let mut wanted = config.clone();
+    wanted.identity.email = "ada@example.org".into();
+    wanted.aliases.push(git_alias("co", "checkout"));
+    author
+        .send(&ClientMessage::UpdateGit {
+            config: wanted.clone(),
+        })
+        .await;
+    for client in [&mut author, &mut other] {
+        let (saved, found, _) = next_git(client).await;
+        assert_eq!(saved.revision, 1);
+        assert_eq!(saved.aliases, wanted.aliases);
+        assert_eq!(found.len(), 1, "what was written is not found elsewhere");
+    }
+    let managed = std::fs::read_to_string(home.join(".config/hubergamof/gitconfig")).unwrap();
+    assert!(managed.contains("email = \"ada@example.org\""));
+    assert!(managed.contains("co = \"checkout\""));
+
+    // Based on the old revision: refused, nothing told.
+    author
+        .send(&ClientMessage::UpdateGit { config: wanted })
+        .await;
+    assert_eq!(expect_error(&mut author).await, ErrorCode::StaleRevision);
+
+    // An alias running a shell command: refused.
+    author.send(&ClientMessage::RefreshGit).await;
+    let mut hostile = next_git(&mut author).await.0;
+    hostile.aliases.push(git_alias("pwn", "!rm -rf ~"));
+    author
+        .send(&ClientMessage::UpdateGit { config: hostile })
+        .await;
+    assert_eq!(expect_error(&mut author).await, ErrorCode::InvalidConfig);
+    let managed = std::fs::read_to_string(home.join(".config/hubergamof/gitconfig")).unwrap();
+    assert!(!managed.contains("pwn"));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_git_configuration_that_cannot_be_applied_is_saved_and_told_to_everyone_but_the_error_goes_to_the_author()
+ {
+    let server = Running::start().await;
+    let home = server.devices.home.path().to_owned();
+    std::fs::write(
+        home.join(".gitconfig"),
+        "# >>> hubergamof git >>>\n[user]\n",
+    )
+    .unwrap();
+    let mut author = server.connect().await;
+    let mut other = server.connect().await;
+
+    author.send(&ClientMessage::RefreshGit).await;
+    let mut wanted = next_git(&mut author).await.0;
+    wanted.identity.name = "Ada".into();
+    author
+        .send(&ClientMessage::UpdateGit { config: wanted })
+        .await;
+
+    assert_eq!(expect_error(&mut author).await, ErrorCode::NotApplied);
+    let (saved, _, _) = next_git(&mut other).await;
+    assert_eq!(saved.revision, 1, "saved all the same, and told");
+    server.stop().await;
+}
+
+/// The next `ssh` message: its configuration and the hosts found elsewhere.
+async fn next_ssh(client: &mut Client) -> (SshConfig, Vec<SshSystemHost>) {
+    client
+        .receive_until(|message| match message {
+            ServerMessage::Ssh {
+                config,
+                system_hosts,
+            } => Some((config, system_hosts)),
+            _ => None,
+        })
+        .await
+}
+
+fn ssh_host(alias: &str, proxy_jump: &str) -> SshHost {
+    SshHost {
+        alias: alias.into(),
+        host_name: "192.0.2.1".into(),
+        user: String::new(),
+        port: None,
+        identity_file: String::new(),
+        proxy_jump: proxy_jump.into(),
+        forward_agent: false,
+        enabled: true,
+        options: Vec::new(),
+    }
+}
+
+#[tokio::test]
+async fn the_ssh_hosts_are_read_on_request_and_updates_reach_every_client() {
+    let server = Running::start().await;
+    let home = server.devices.home.path().to_owned();
+    std::fs::create_dir_all(home.join(".ssh")).unwrap();
+    std::fs::write(home.join(".ssh/config"), "Host old\n\tUser u\n").unwrap();
+    let mut author = server.connect().await;
+    let mut other = server.connect().await;
+
+    author.send(&ClientMessage::RefreshSsh).await;
+    let (config, found) = next_ssh(&mut author).await;
+    assert_eq!(config, SshConfig::empty());
+    assert_eq!(found[0].alias, "old");
+
+    let mut wanted = config.clone();
+    wanted.hosts.push(ssh_host("prod", ""));
+    author
+        .send(&ClientMessage::UpdateSsh {
+            config: wanted.clone(),
+        })
+        .await;
+    for client in [&mut author, &mut other] {
+        let (saved, found) = next_ssh(client).await;
+        assert_eq!(saved.revision, 1);
+        assert_eq!(saved.hosts, wanted.hosts);
+        assert_eq!(found.len(), 1, "what was written is not a host found");
+    }
+    let managed = std::fs::read_to_string(home.join(".config/hubergamof/ssh_config")).unwrap();
+    assert!(managed.contains("Host prod\n\tHostName 192.0.2.1"));
+
+    // Based on the old revision: refused, nothing told.
+    author
+        .send(&ClientMessage::UpdateSsh { config: wanted })
+        .await;
+    assert_eq!(expect_error(&mut author).await, ErrorCode::StaleRevision);
+
+    // A jump that would be an option for `ssh`: refused.
+    author.send(&ClientMessage::RefreshSsh).await;
+    let mut hostile = next_ssh(&mut author).await.0;
+    hostile.hosts.push(ssh_host("pwn", "-oProxyCommand=evil"));
+    author
+        .send(&ClientMessage::UpdateSsh { config: hostile })
+        .await;
+    assert_eq!(expect_error(&mut author).await, ErrorCode::InvalidConfig);
+    let managed = std::fs::read_to_string(home.join(".config/hubergamof/ssh_config")).unwrap();
+    assert!(!managed.contains("pwn"));
+    server.stop().await;
+}
+
+/// The saved configuration, read back by a refresh.
+async fn next_revision(client: &mut Client) -> MachineConfig {
+    client.send(&ClientMessage::RefreshMachine).await;
+    next_machine(client).await.0
+}
+
 async fn expect_error(client: &mut Client) -> ErrorCode {
     client
         .receive_until(|message| match message {
@@ -1298,6 +1615,45 @@ async fn expect_error(client: &mut Client) -> ErrorCode {
             _ => None,
         })
         .await
+}
+
+#[tokio::test]
+async fn headphones_are_unavailable_while_the_manager_does_not_serve_them() {
+    let server = Running::start().await;
+    let mut client = server.connect().await;
+    let address = String::from("AC:80:0A:0B:2E:61");
+    let requests = [
+        ClientMessage::SelectHeadset {
+            address: address.clone(),
+        },
+        ClientMessage::SetHeadsetAmbient {
+            address: address.clone(),
+            ambient: AmbientSound {
+                mode: AmbientMode::Ambient,
+                level: 5,
+                focus_on_voice: false,
+            },
+        },
+        ClientMessage::SetHeadsetEqualizer {
+            address: address.clone(),
+            equalizer: EqualizerChange::Preset {
+                preset: EqualizerPreset::Speech,
+            },
+        },
+        ClientMessage::ReleaseHeadset {
+            address: address.clone(),
+        },
+        ClientMessage::ResumeHeadset { address },
+    ];
+    for request in &requests {
+        client.send(request).await;
+        assert_eq!(
+            expect_error(&mut client).await,
+            ErrorCode::Unavailable,
+            "{request:?}"
+        );
+    }
+    server.stop().await;
 }
 
 #[tokio::test]
@@ -1384,7 +1740,7 @@ async fn what_the_modules_of_the_application_do_not_offer_is_refused() {
 
     client
         .send(&ClientMessage::UpdateModuleSettings {
-            module: "audio".into(),
+            module: "docker".into(),
             settings: serde_json::json!({}),
         })
         .await;
@@ -1425,7 +1781,26 @@ async fn nothing_is_done_from_the_interface_while_the_computer_is_locked() {
         ClientMessage::UpdateRadialMenu {
             config: RadialMenuConfig::default_menu(),
         },
+        ClientMessage::RefreshMachine,
+        ClientMessage::UpdateMachine {
+            config: MachineConfig::empty(),
+        },
+        ClientMessage::RefreshGit,
+        ClientMessage::UpdateGit {
+            config: GitConfig::empty(),
+        },
+        ClientMessage::RefreshSsh,
+        ClientMessage::UpdateSsh {
+            config: SshConfig::empty(),
+        },
         ClientMessage::CheckForUpdates,
+        ClientMessage::SetUpdateCheck { enabled: false },
+        ClientMessage::SelectHeadset {
+            address: "AC:80:0A:0B:2E:61".into(),
+        },
+        ClientMessage::ResumeHeadset {
+            address: "AC:80:0A:0B:2E:61".into(),
+        },
         // Following a device shows its configuration: refused too.
         ClientMessage::SelectDevice {
             serial: DEMO_SERIAL.into(),
@@ -1502,4 +1877,260 @@ async fn a_client_connecting_while_the_computer_is_locked_hears_nothing_but_that
     client.send(&ClientMessage::Ping).await;
     assert_eq!(client.receive().await, ServerMessage::Pong);
     server.stop().await;
+}
+
+const HEADSET_ADDRESS: &str = "AC:80:0A:0B:2E:61";
+
+/// A server that serves a simulated pair of headphones, its engine and the
+/// headphones themselves, to act on them from the side.
+struct HeadsetRig {
+    server: Running,
+    headset: SimulatedHeadset,
+    supervisor: HeadsetSupervisor,
+}
+
+impl HeadsetRig {
+    async fn start() -> Self {
+        let mut devices = Devices::start();
+        let headset = SimulatedHeadset::new();
+        let info = HeadsetInfo {
+            address: HEADSET_ADDRESS.into(),
+            name: "WH-1000XM4".into(),
+        };
+        let source = Arc::new(SimulatedSource::new(vec![(info, headset.clone())]));
+        let (hub, requests) = HeadsetHub::new();
+        let supervisor =
+            HeadsetSupervisor::start(source, hub.clone(), requests, Duration::from_millis(20));
+        tokio::time::timeout(
+            WAIT,
+            hub.subscribe_headsets().wait_for(|list| !list.is_empty()),
+        )
+        .await
+        .expect("the headphones are listed")
+        .unwrap();
+        devices.context.headsets = Some(hub);
+        Self {
+            server: Running::with_devices(devices).await,
+            headset,
+            supervisor,
+        }
+    }
+
+    /// A client past the greeting, which ends with the headphones connected.
+    async fn connect(&self) -> Client {
+        let own_origin = format!("http://127.0.0.1:{}", self.server.port);
+        let mut client = self.server.connect_with(Some(&own_origin)).await.unwrap();
+        // The greeting, one message longer: the headphones connected.
+        let mut listed = None;
+        for _ in 0..=GREETING_MESSAGES {
+            if let ServerMessage::Headsets { headsets } = client.receive().await {
+                listed = Some(headsets);
+            }
+        }
+        let listed = listed.expect("the greeting lists the headphones");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].address, HEADSET_ADDRESS);
+        client
+    }
+
+    async fn stop(self) {
+        self.supervisor.shutdown().await;
+        self.server.stop().await;
+    }
+}
+
+/// The next state of the headphones that satisfies `wanted`.
+async fn headset_state(
+    client: &mut Client,
+    wanted: impl Fn(&HeadsetState) -> bool,
+) -> HeadsetState {
+    client
+        .receive_until(|message| match message {
+            ServerMessage::HeadsetState { address, state }
+                if address == HEADSET_ADDRESS && wanted(&state) =>
+            {
+                Some(state)
+            }
+            _ => None,
+        })
+        .await
+}
+
+async fn select_headset(client: &mut Client) -> HeadsetState {
+    client
+        .send(&ClientMessage::SelectHeadset {
+            address: HEADSET_ADDRESS.into(),
+        })
+        .await;
+    headset_state(client, |state| {
+        state.link == HeadsetLink::Connected
+            && state.ambient.is_some()
+            && state.battery.is_some()
+            && state.equalizer.is_some()
+    })
+    .await
+}
+
+#[tokio::test]
+async fn selecting_headphones_opens_the_link_and_shows_what_they_say() {
+    let rig = HeadsetRig::start().await;
+    let mut client = rig.connect().await;
+    let state = select_headset(&mut client).await;
+    assert_eq!(state.ambient.unwrap().mode, AmbientMode::Ambient);
+    assert!(state.wind_reduction);
+    assert_eq!(state.battery.unwrap().percent, 80);
+    rig.stop().await;
+}
+
+#[tokio::test]
+async fn the_ambient_sound_and_the_equalizer_are_changed_and_followed() {
+    let rig = HeadsetRig::start().await;
+    let mut client = rig.connect().await;
+    select_headset(&mut client).await;
+
+    client
+        .send(&ClientMessage::SetHeadsetAmbient {
+            address: HEADSET_ADDRESS.into(),
+            ambient: AmbientSound {
+                mode: AmbientMode::NoiseCancelling,
+                level: 0,
+                focus_on_voice: false,
+            },
+        })
+        .await;
+    headset_state(&mut client, |state| {
+        state
+            .ambient
+            .is_some_and(|ambient| ambient.mode == AmbientMode::NoiseCancelling)
+    })
+    .await;
+
+    client
+        .send(&ClientMessage::SetHeadsetEqualizer {
+            address: HEADSET_ADDRESS.into(),
+            equalizer: EqualizerChange::Preset {
+                preset: EqualizerPreset::BassBoost,
+            },
+        })
+        .await;
+    let state = headset_state(&mut client, |state| {
+        state
+            .equalizer
+            .is_some_and(|equalizer| equalizer.preset == EqualizerPreset::BassBoost)
+    })
+    .await;
+    assert_eq!(state.equalizer.unwrap().clear_bass, 7);
+
+    // The button of the headphones is followed too.
+    rig.headset.press_button(WireMode::Off);
+    headset_state(&mut client, |state| {
+        state
+            .ambient
+            .is_some_and(|ambient| ambient.mode == AmbientMode::Off)
+    })
+    .await;
+    rig.stop().await;
+}
+
+#[tokio::test]
+async fn every_client_that_follows_the_headphones_hears_what_they_do() {
+    let rig = HeadsetRig::start().await;
+    let mut first = rig.connect().await;
+    let mut second = rig.connect().await;
+    select_headset(&mut first).await;
+    select_headset(&mut second).await;
+
+    rig.headset.press_button(WireMode::NoiseCancelling);
+    for client in [&mut first, &mut second] {
+        headset_state(client, |state| {
+            state
+                .ambient
+                .is_some_and(|ambient| ambient.mode == AmbientMode::NoiseCancelling)
+        })
+        .await;
+    }
+    rig.stop().await;
+}
+
+#[tokio::test]
+async fn a_link_cut_by_another_app_is_shown_and_resumed_on_request() {
+    let rig = HeadsetRig::start().await;
+    let mut client = rig.connect().await;
+    select_headset(&mut client).await;
+
+    rig.headset.cut();
+    let cut = headset_state(&mut client, |state| state.link == HeadsetLink::Cut).await;
+    assert!(cut.ambient.is_some(), "what was shown stays shown");
+
+    client
+        .send(&ClientMessage::ResumeHeadset {
+            address: HEADSET_ADDRESS.into(),
+        })
+        .await;
+    headset_state(&mut client, |state| state.link == HeadsetLink::Connected).await;
+    rig.stop().await;
+}
+
+#[tokio::test]
+async fn the_link_is_released_on_request_and_stays_released() {
+    let rig = HeadsetRig::start().await;
+    let mut client = rig.connect().await;
+    select_headset(&mut client).await;
+    client
+        .send(&ClientMessage::ReleaseHeadset {
+            address: HEADSET_ADDRESS.into(),
+        })
+        .await;
+    headset_state(&mut client, |state| state.link == HeadsetLink::Released).await;
+    rig.stop().await;
+}
+
+#[tokio::test]
+async fn requests_about_headphones_are_refused_with_the_right_code() {
+    let rig = HeadsetRig::start().await;
+    let mut client = rig.connect().await;
+    let ambient = AmbientSound {
+        mode: AmbientMode::Ambient,
+        level: 3,
+        focus_on_voice: false,
+    };
+
+    client
+        .send(&ClientMessage::SelectHeadset {
+            address: "00:00:00:00:00:00".into(),
+        })
+        .await;
+    assert_eq!(expect_error(&mut client).await, ErrorCode::UnknownDevice);
+
+    // Nothing is changed before the link is open.
+    client
+        .send(&ClientMessage::SetHeadsetAmbient {
+            address: HEADSET_ADDRESS.into(),
+            ambient,
+        })
+        .await;
+    assert_eq!(expect_error(&mut client).await, ErrorCode::Unavailable);
+
+    select_headset(&mut client).await;
+    client
+        .send(&ClientMessage::SetHeadsetAmbient {
+            address: HEADSET_ADDRESS.into(),
+            ambient: AmbientSound {
+                level: 21,
+                ..ambient
+            },
+        })
+        .await;
+    assert_eq!(expect_error(&mut client).await, ErrorCode::InvalidInput);
+    client
+        .send(&ClientMessage::SetHeadsetEqualizer {
+            address: HEADSET_ADDRESS.into(),
+            equalizer: EqualizerChange::Manual {
+                clear_bass: 11,
+                bands: [0; 5],
+            },
+        })
+        .await;
+    assert_eq!(expect_error(&mut client).await, ErrorCode::InvalidInput);
+    rig.stop().await;
 }

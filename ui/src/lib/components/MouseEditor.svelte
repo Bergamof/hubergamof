@@ -16,8 +16,10 @@ Configuration of the selected mouse (buttons, pointer and wheels, vibrations on 
 	import { SaveTracker } from '#lib/deck/save-tracker.svelte.js';
 	import { settingLabel } from '#lib/deck/mouse-labels.js';
 	import type { MouseConfig, MouseInfo } from '#lib/generated/index.js';
+	import BatteryBadge from './BatteryBadge.svelte';
 	import HapticsPanel from './HapticsPanel.svelte';
 	import MouseControls from './MouseControls.svelte';
+	import PageHeader from './PageHeader.svelte';
 	import PointerSettings from './PointerSettings.svelte';
 	import SaveStatusLine from './SaveStatusLine.svelte';
 	import Tabs, { panelId, tabId } from './Tabs.svelte';
@@ -33,13 +35,6 @@ Configuration of the selected mouse (buttons, pointer and wheels, vibrations on 
 	const uid = $props.id();
 
 	const saves = new SaveTracker();
-
-	/** Below this charge (in percent) the battery chip warns, unless the mouse is charging. */
-	const LOW_BATTERY_PERCENT = 20;
-	const battery = $derived(deck.mice.battery);
-	const batteryLow = $derived(
-		battery !== undefined && !battery.charging && battery.percent <= LOW_BATTERY_PERCENT
-	);
 
 	type TabId = 'touches' | 'settings' | 'haptic';
 	let wanted: TabId = $state('touches');
@@ -58,7 +53,19 @@ Configuration of the selected mouse (buttons, pointer and wheels, vibrations on 
 	}
 </script>
 
-<div class="flex flex-col gap-8">
+<div class="flex flex-col gap-4">
+	<PageHeader title={mouse.displayName}>
+		{#snippet chips()}
+			<span class="chip">Connectée · Logi Bolt</span>
+			{#if mouse.battery}
+				<span class="chip"><BatteryBadge battery={mouse.battery} labelled /></span>
+			{/if}
+			{#if mouse.capabilities.haptics}
+				<span class="chip">Retour haptique</span>
+			{/if}
+		{/snippet}
+	</PageHeader>
+
 	<SaveStatusLine tracker={saves} />
 
 	{#if deck.mice.problems.length > 0}
@@ -77,69 +84,42 @@ Configuration of the selected mouse (buttons, pointer and wheels, vibrations on 
 		</div>
 	{/if}
 
-	<section
-		aria-labelledby="{uid}-name"
-		class="overflow-hidden rounded-2xl border border-line bg-surface shadow-card"
+	<Tabs
+		label="Réglages de {mouse.displayName}"
+		{tabs}
+		selected={tab}
+		prefix={uid}
+		onselect={(id) => (wanted = id)}
+	/>
+
+	<div
+		role="tabpanel"
+		id={panelId(uid, tab)}
+		aria-labelledby={tabId(uid, tab)}
+		tabindex="0"
+		class="focus-ring"
 	>
-		<header class="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line px-5 py-4">
-			<h2 id="{uid}-name" class="font-display text-xl font-semibold">{mouse.displayName}</h2>
-			<span class="rounded-full bg-sunken px-2 py-1 font-mono text-xs text-muted">
-				Connectée · Logi Bolt
-			</span>
-			{#if battery}
-				<span
-					class={[
-						'rounded-full px-2 py-1 font-mono text-xs',
-						batteryLow ? 'bg-warning-soft text-warning' : 'bg-sunken text-muted'
-					]}
-				>
-					Batterie {battery.percent} %{battery.charging
-						? ' · en charge'
-						: batteryLow
-							? ' · faible'
-							: ''}
-				</span>
-			{/if}
-			{#if mouse.capabilities.haptics}
-				<span class="rounded-full bg-accent px-2 py-1 font-mono text-xs text-on-accent">
-					Retour haptique
-				</span>
-			{/if}
-		</header>
-
-		<Tabs
-			label="Réglages de {mouse.displayName}"
-			{tabs}
-			selected={tab}
-			prefix={uid}
-			onselect={(id) => (wanted = id)}
-		/>
-
-		<div
-			role="tabpanel"
-			id={panelId(uid, tab)}
-			aria-labelledby={tabId(uid, tab)}
-			tabindex="0"
-			class="px-5 pt-5 pb-6 focus-ring"
-		>
-			{#if tab === 'touches'}
+		{#if tab === 'touches'}
+			<div class="card">
 				<MouseControls
 					{mouse}
 					{config}
 					catalog={deck.catalog}
 					onbind={(control, action) => edit(bindControl(control, action))}
 				/>
-			{:else if tab === 'settings'}
-				<PointerSettings
-					pointer={config.pointer}
-					wheel={config.wheel}
-					thumbWheel={config.thumbWheel}
-					hasThumbWheel={mouse.capabilities.thumbWheel}
-					onpointer={(dpi) => edit(setDpi(dpi))}
-					onwheel={(change) => edit(setWheel(change))}
-					onthumbwheel={(change) => edit(setThumbWheel(change))}
-				/>
-			{:else}
+			</div>
+		{:else if tab === 'settings'}
+			<PointerSettings
+				pointer={config.pointer}
+				wheel={config.wheel}
+				thumbWheel={config.thumbWheel}
+				hasThumbWheel={mouse.capabilities.thumbWheel}
+				onpointer={(dpi) => edit(setDpi(dpi))}
+				onwheel={(change) => edit(setWheel(change))}
+				onthumbwheel={(change) => edit(setThumbWheel(change))}
+			/>
+		{:else}
+			<div class="max-w-3xl card">
 				<HapticsPanel
 					haptics={config.haptics}
 					catalog={deck.catalog}
@@ -147,7 +127,7 @@ Configuration of the selected mouse (buttons, pointer and wheels, vibrations on 
 					onevent={(key, setting) => void edit(setHapticEvent(key, setting))}
 					onplay={(waveform) => void deck.mice.playHaptic(waveform)}
 				/>
-			{/if}
-		</div>
-	</section>
+			</div>
+		{/if}
+	</div>
 </div>

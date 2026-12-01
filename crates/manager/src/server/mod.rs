@@ -11,8 +11,11 @@
 
 mod api;
 mod assets;
+mod backup_api;
+mod backup_import;
 mod catalog;
 mod errors;
+mod headset_feed;
 mod mouse_feed;
 mod security;
 mod session;
@@ -45,6 +48,10 @@ use crate::config_store::ConfigStore;
 use crate::device::DeviceDiscovery;
 use crate::engine::EngineRegistry;
 use crate::file_chooser::FilePicker;
+use crate::headset_hub::HeadsetHub;
+use crate::machine::MachineHub;
+use crate::machine::git::GitConfigHub;
+use crate::machine::ssh::SshConfigHub;
 use crate::module_host::ModuleHost;
 use crate::mouse_hub::MouseHub;
 use crate::render::Renderer;
@@ -95,9 +102,19 @@ pub struct ServerContext {
     pub updates: UpdateHandle,
     /// The mice connected and the mouse and radial menu configurations.
     pub mice: MouseHub,
+    /// The Sony headphones connected and what is known of them. `None`: the
+    /// manager does not serve headphones (`--no-headsets`).
+    pub headsets: Option<HeadsetHub>,
     /// The modules that live in the application, shown and driven from the
     /// interface. `None`: the manager runs without them.
     pub application: Option<ModuleHost>,
+    /// The configuration of the computer (shell aliases) and what its shell
+    /// startup files hold.
+    pub machine: MachineHub,
+    /// The Git configuration of the computer and what Git finds besides.
+    pub git: GitConfigHub,
+    /// The SSH hosts of the computer and what `~/.ssh/config` holds besides.
+    pub ssh: SshConfigHub,
     /// Whether the computer is locked: nothing is done from the interface then.
     pub screen_lock: Arc<dyn ScreenLock>,
 }
@@ -151,6 +168,7 @@ pub fn router(
     Router::new()
         .route(WS_PATH, get(upgrade_websocket))
         .merge(api::routes())
+        .merge(backup_api::routes())
         .fallback_service(get(assets::serve_ui).with_state(state.clone()))
         .layer(middleware::from_fn_with_state(
             state.clone(),

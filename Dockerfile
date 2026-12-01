@@ -15,7 +15,7 @@
 # L'interface est alors sur http://127.0.0.1:7878/ (ou le port choisi).
 
 # --------------------------------------------------------------------------- UI
-FROM node:24-trixie-slim@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0 AS ui
+FROM node:24-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4 AS ui
 
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
     CI=true
@@ -54,16 +54,17 @@ RUN --mount=type=cache,id=hubergamof-cargo-registry,target=/usr/local/cargo/regi
     && install -D -m 0755 target/release/hubergamof /out/hubergamof
 
 # ---------------------------------------------------------------------- Runtime
-FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 LABEL org.opencontainers.image.title="hubergamof" \
       org.opencontainers.image.description="Stream Deck manager for Linux (demo mode)" \
       org.opencontainers.image.licenses="GPL-3.0-or-later"
 
-# `zlib1g` est listé pour être mis à jour : le digest épinglé de la base retarde parfois sur
-# les correctifs de sécurité de Debian (Trivy, `docker`, CVE corrigeables HIGH et CRITICAL).
+# `zlib1g` et `libzstd1` sont listés pour être mis à jour : le digest épinglé de la base retarde
+# parfois sur les correctifs de sécurité de Debian (Trivy, `docker`, CVE corrigeables HIGH et
+# CRITICAL ; `libzstd1` : CVE-2026-124851, corrigée en 1.5.7+dfsg-1+deb13u1).
 RUN apt-get update \
-    && apt-get install --yes --no-install-recommends libudev1 zlib1g \
+    && apt-get install --yes --no-install-recommends libudev1 zlib1g libzstd1 \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --create-home --home-dir /home/hubergamof --uid 10001 \
        --user-group --shell /usr/sbin/nologin hubergamof

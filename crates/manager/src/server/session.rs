@@ -7,10 +7,13 @@
 //! [`MIN_LIVE_STATE_INTERVAL`]. The subscription ends with the engine
 //! (device detached); the UI selects again from the new `devices` list.
 
+use std::sync::Arc;
 use std::time::Duration;
 
+use super::errors::Failure;
 use super::errors::client_message;
-use super::mouse_feed::{Failure, MouseFeed};
+use super::headset_feed::HeadsetFeed;
+use super::mouse_feed::MouseFeed;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, close_code};
 use hubergamof_protocol::{
     ApplicationModuleView, ClientMessage, DeviceConfig, DeviceInfo, ErrorCode, ModuleKind,
@@ -24,6 +27,9 @@ use tokio::time::Instant;
 use super::{AppState, SimulatedInput};
 use crate::device::DiscoveryEvent;
 use crate::engine::{EngineError, EngineHandle, EngineRegistry, LiveSnapshot};
+use crate::machine::git::GitSnapshot;
+use crate::machine::ssh::SshSnapshot;
+use crate::machine::{Feature, Hub, MachineSnapshot};
 use crate::module_host::{ModuleHost, ModuleViews, RadialReply, SettingsRefusal};
 
 /// Shortest delay between two `liveState` messages to a client: bursts of
@@ -72,8 +78,12 @@ enum Event {
     UpdateChanged(Result<(), watch::error::RecvError>),
     SettingsChanged(Result<(), watch::error::RecvError>),
     ApplicationChanged,
+    MachineChanged(Arc<MachineSnapshot>),
+    GitChanged(Arc<GitSnapshot>),
+    SshChanged(Arc<SshSnapshot>),
     LockChanged,
     Mouse(Option<ServerMessage>),
+    Headset(Option<ServerMessage>),
     Shutdown,
 }
 
@@ -109,6 +119,40 @@ async fn application_changed(views: Option<&mut watch::Receiver<ModuleViews>>) {
     std::future::pending::<()>().await;
 }
 
+/// Resolves with the next snapshot a hub of the machine sent, never when the
+/// hub is gone (a client that missed some is told the latest one).
+async fn next_snapshot<T: Clone>(changes: &mut broadcast::Receiver<T>) -> T {
+    loop {
+        match changes.recv().await {
+            Ok(snapshot) => return snapshot,
+            Err(RecvError::Lagged(_)) => {}
+            Err(RecvError::Closed) => std::future::pending::<()>().await,
+        }
+    }
+}
+
+fn machine_message(snapshot: &MachineSnapshot) -> ServerMessage {
+    ServerMessage::Machine {
+        config: snapshot.config.clone(),
+        system_aliases: snapshot.system_aliases.clone(),
+    }
+}
+
+fn git_message(snapshot: &GitSnapshot) -> ServerMessage {
+    ServerMessage::Git {
+        config: snapshot.config.clone(),
+        system_entries: snapshot.system_entries.clone(),
+        git_available: snapshot.git_available,
+    }
+}
+
+fn ssh_message(snapshot: &SshSnapshot) -> ServerMessage {
+    ServerMessage::Ssh {
+        config: snapshot.config.clone(),
+        system_hosts: snapshot.system_hosts.clone(),
+    }
+}
+
 /// Serves one client until it disconnects or the server shuts down.
 pub(super) async fn run(socket: WebSocket, state: AppState) {
     let (devices, discovery) = state.context.discovery.subscribe();
@@ -117,7 +161,11 @@ pub(super) async fn run(socket: WebSocket, state: AppState) {
     let updates = state.context.updates.subscribe();
     let update_settings = state.context.updates.subscribe_settings();
     let mouse = MouseFeed::new(&state.context.mice);
+    let headsets = HeadsetFeed::new(state.context.headsets.as_ref());
     let application = state.context.application.as_ref().map(ModuleHost::views);
+    let machine = state.context.machine.subscribe();
+    let git = state.context.git.subscribe();
+    let ssh = state.context.ssh.subscribe();
     let locked = state.context.screen_lock.watch();
     let mut session = Session {
         socket,
@@ -127,7 +175,12 @@ pub(super) async fn run(socket: WebSocket, state: AppState) {
         updates,
         update_settings,
         mouse,
+        headsets,
         application,
+        told_modules: Vec::new(),
+        machine,
+        git,
+        ssh,
         locked,
         shutdown,
         selection: Selection::None,
@@ -143,8 +196,18 @@ struct Session {
     updates: watch::Receiver<UpdateStatus>,
     update_settings: watch::Receiver<UpdateSettings>,
     mouse: MouseFeed,
+    headsets: HeadsetFeed,
     /// What the modules of the application show, when the manager has them.
     application: Option<watch::Receiver<ModuleViews>>,
+    /// What the client was last told of them: the views also change for what
+    /// the interface does not show (the pages), which is not worth a message.
+    told_modules: Vec<ApplicationModuleView>,
+    /// The machine as updates leave it, from any client.
+    machine: broadcast::Receiver<Arc<MachineSnapshot>>,
+    /// The Git configuration as updates leave it, from any client.
+    git: broadcast::Receiver<Arc<GitSnapshot>>,
+    /// The SSH configuration as updates leave it, from any client.
+    ssh: broadcast::Receiver<Arc<SshSnapshot>>,
     /// Whether the computer is locked.
     locked: watch::Receiver<bool>,
     shutdown: watch::Receiver<bool>,
@@ -167,6 +230,9 @@ impl Session {
         for message in self.mouse.initial() {
             self.send(&message).await?;
         }
+        if let Some(message) = self.headsets.initial() {
+            self.send(&message).await?;
+        }
         self.send_update_settings().await?;
         if *self.updates.borrow() != UpdateStatus::Unknown {
             self.send_update_status().await?;
@@ -185,10 +251,15 @@ impl Session {
                     self.selection = Selection::None;
                 }
                 Event::LiveDue => self.send_live_state().await?,
-                Event::Mouse(Some(message)) => self.send(&message).await?,
+                Event::Mouse(Some(message)) | Event::Headset(Some(message)) => {
+                    self.send(&message).await?;
+                }
                 Event::UpdateChanged(Ok(())) => self.send_update_status().await?,
                 Event::SettingsChanged(Ok(())) => self.send_update_settings().await?,
-                Event::ApplicationChanged => self.send_application_modules().await?,
+                Event::ApplicationChanged => self.send_application_modules_if_changed().await?,
+                Event::MachineChanged(snapshot) => self.send(&machine_message(&snapshot)).await?,
+                Event::GitChanged(snapshot) => self.send(&git_message(&snapshot)).await?,
+                Event::SshChanged(snapshot) => self.send(&ssh_message(&snapshot)).await?,
                 Event::LockChanged => {
                     self.send_locked().await?;
                     if !*self.locked.borrow() {
@@ -201,7 +272,8 @@ impl Session {
                 // tells the client.
                 Event::SettingsChanged(Err(_))
                 | Event::UpdateChanged(Err(_))
-                | Event::Mouse(None) => {}
+                | Event::Mouse(None)
+                | Event::Headset(None) => {}
                 Event::Shutdown => {
                     self.close().await;
                     return Err(Closed);
@@ -240,7 +312,11 @@ impl Session {
             result = self.updates.changed() => Event::UpdateChanged(result),
             result = self.update_settings.changed() => Event::SettingsChanged(result),
             message = self.mouse.next_change() => Event::Mouse(message),
+            message = self.headsets.next_change() => Event::Headset(message),
             () = application_changed(self.application.as_mut()) => Event::ApplicationChanged,
+            snapshot = next_snapshot(&mut self.machine) => Event::MachineChanged(snapshot),
+            snapshot = next_snapshot(&mut self.git) => Event::GitChanged(snapshot),
+            snapshot = next_snapshot(&mut self.ssh) => Event::SshChanged(snapshot),
             Ok(()) = self.locked.changed() => Event::LockChanged,
         }
     }
@@ -298,6 +374,10 @@ impl Session {
                 self.state.context.updates.set_auto_install(enabled);
                 return Ok(());
             }
+            ClientMessage::SetUpdateCheck { enabled } => {
+                self.state.context.updates.set_check_daily(enabled);
+                return Ok(());
+            }
             ClientMessage::UpdateConfig { serial, config } => {
                 return self.update_config(serial, config).await;
             }
@@ -307,26 +387,24 @@ impl Session {
             ClientMessage::UpdateModuleSettings { module, settings } => {
                 return self.update_module_settings(&module, &settings).await;
             }
-            ClientMessage::SelectMouse { serial } => {
-                // The configuration, then what the mouse refused of it.
-                let selected = self.mouse.select(&serial).map(|config| {
-                    let mut messages = vec![config];
-                    messages.extend(self.mouse.status());
-                    messages
-                });
-                return self.answer_mouse(selected).await;
+            ClientMessage::RefreshMachine
+            | ClientMessage::UpdateMachine { .. }
+            | ClientMessage::RefreshGit
+            | ClientMessage::UpdateGit { .. }
+            | ClientMessage::RefreshSsh
+            | ClientMessage::UpdateSsh { .. } => return self.on_machine_request(request).await,
+            ClientMessage::SelectMouse { .. }
+            | ClientMessage::UpdateMouseConfig { .. }
+            | ClientMessage::PlayHaptic { .. }
+            | ClientMessage::UpdateRadialMenu { .. } => {
+                return self.on_mouse_request(request).await;
             }
-            ClientMessage::UpdateMouseConfig { serial, config } => {
-                let saved = self.mouse.update_mouse(serial, config).await;
-                return self.answer_mouse(saved).await;
-            }
-            ClientMessage::PlayHaptic { serial, waveform } => {
-                let played = self.mouse.play_haptic(&serial, waveform);
-                return self.answer_mouse(played).await;
-            }
-            ClientMessage::UpdateRadialMenu { config } => {
-                let saved = self.mouse.update_radial_menu(config).await;
-                return self.answer_mouse(saved).await;
+            ClientMessage::SelectHeadset { .. }
+            | ClientMessage::SetHeadsetAmbient { .. }
+            | ClientMessage::SetHeadsetEqualizer { .. }
+            | ClientMessage::ReleaseHeadset { .. }
+            | ClientMessage::ResumeHeadset { .. } => {
+                return self.on_headset_request(request).await;
             }
             ClientMessage::PressKey { .. }
             | ClientMessage::RotateDial { .. }
@@ -437,22 +515,138 @@ impl Session {
         }
     }
 
+    /// What a client asks about the headphones.
+    async fn on_headset_request(&mut self, request: ClientMessage) -> Result<(), Closed> {
+        let answer = match request {
+            ClientMessage::SelectHeadset { address } => self.headsets.select(&address),
+            ClientMessage::SetHeadsetAmbient { address, ambient } => {
+                self.headsets.set_ambient(&address, ambient)
+            }
+            ClientMessage::SetHeadsetEqualizer { address, equalizer } => {
+                self.headsets.set_equalizer(&address, equalizer)
+            }
+            ClientMessage::ReleaseHeadset { address } => self.headsets.release(&address),
+            ClientMessage::ResumeHeadset { address } => self.headsets.resume(&address),
+            _ => unreachable!("only the requests about the headphones are routed here"),
+        };
+        self.answer_feed(answer).await
+    }
+
+    /// What a client asks about the mice and the radial menu.
+    async fn on_mouse_request(&mut self, request: ClientMessage) -> Result<(), Closed> {
+        match request {
+            ClientMessage::SelectMouse { serial } => {
+                // The configuration, then what the mouse refused of it.
+                let selected = self.mouse.select(&serial).map(|config| {
+                    let mut messages = vec![config];
+                    messages.extend(self.mouse.status());
+                    messages
+                });
+                self.answer_feed(selected).await
+            }
+            ClientMessage::UpdateMouseConfig { serial, config } => {
+                let saved = self.mouse.update_mouse(serial, config).await;
+                self.answer_feed(saved).await
+            }
+            ClientMessage::PlayHaptic { serial, waveform } => {
+                let played = self.mouse.play_haptic(&serial, waveform);
+                self.answer_feed(played).await
+            }
+            ClientMessage::UpdateRadialMenu { config } => {
+                let saved = self.mouse.update_radial_menu(config).await;
+                self.answer_feed(saved).await
+            }
+            _ => unreachable!("only the requests about the mice are routed here"),
+        }
+    }
+
+    /// What a client asks about the features of the machine.
+    async fn on_machine_request(&mut self, request: ClientMessage) -> Result<(), Closed> {
+        let context = &self.state.context;
+        let (machine, git, ssh) = (
+            context.machine.clone(),
+            context.git.clone(),
+            context.ssh.clone(),
+        );
+        match request {
+            ClientMessage::RefreshMachine => self.refresh_feature(machine, machine_message).await,
+            ClientMessage::UpdateMachine { config } => self.update_feature(machine, config).await,
+            ClientMessage::RefreshGit => self.refresh_feature(git, git_message).await,
+            ClientMessage::UpdateGit { config } => self.update_feature(git, config).await,
+            ClientMessage::RefreshSsh => self.refresh_feature(ssh, ssh_message).await,
+            ClientMessage::UpdateSsh { config } => self.update_feature(ssh, config).await,
+            _ => unreachable!("only the requests about the machine are routed here"),
+        }
+    }
+
+    /// Reads a feature of the machine now and tells this client only.
+    async fn refresh_feature<F: Feature>(
+        &mut self,
+        hub: Hub<F>,
+        message: fn(&F::Snapshot) -> ServerMessage,
+    ) -> Result<(), Closed> {
+        match hub.refresh().await {
+            Ok(snapshot) => self.send(&message(&snapshot)).await,
+            Err(error) => {
+                self.send_error(error.error_code(), &error.to_string())
+                    .await
+            }
+        }
+    }
+
+    /// Saves and applies a configuration of a feature of the machine. Every
+    /// client, this one included, hears the result as the feature changes;
+    /// only a failure is answered here.
+    async fn update_feature<F: Feature>(
+        &mut self,
+        hub: Hub<F>,
+        config: F::Config,
+    ) -> Result<(), Closed> {
+        match hub.update(config).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                self.send_error(error.error_code(), &error.to_string())
+                    .await
+            }
+        }
+    }
+
     /// What the modules of the application show now, if the manager has any.
     async fn send_application_modules(&mut self) -> Result<(), Closed> {
-        let Some(views) = self.application.as_mut() else {
+        let Some(modules) = self.application_modules() else {
             return Ok(());
         };
+        self.told_modules.clone_from(&modules);
+        self.send(&ServerMessage::ApplicationModules { modules })
+            .await
+    }
+
+    /// The same, unless the client already knows it.
+    async fn send_application_modules_if_changed(&mut self) -> Result<(), Closed> {
+        match self.application_modules() {
+            Some(modules) if modules != self.told_modules => {
+                self.told_modules.clone_from(&modules);
+                self.send(&ServerMessage::ApplicationModules { modules })
+                    .await
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// What the interface shows of the modules of the application now.
+    fn application_modules(&mut self) -> Option<Vec<ApplicationModuleView>> {
+        let views = self.application.as_mut()?;
         let modules = views
             .borrow_and_update()
             .iter()
             .map(|(kind, view)| ApplicationModuleView {
                 kind: kind.clone(),
                 status: view.radial_status.clone(),
+                available_actions: view.available_actions.clone(),
                 settings: view.settings.clone(),
             })
             .collect();
-        self.send(&ServerMessage::ApplicationModules { modules })
-            .await
+        Some(modules)
     }
 
     /// Tells the client what it could not hear while the computer was locked.
@@ -467,6 +661,9 @@ impl Session {
         .await?;
         self.send_application_modules().await?;
         for message in self.mouse.initial() {
+            self.send(&message).await?;
+        }
+        if let Some(message) = self.headsets.initial() {
             self.send(&message).await?;
         }
         self.send_update_settings().await?;
@@ -511,8 +708,8 @@ impl Session {
         }
     }
 
-    /// Sends what a mouse request answers, or the failure.
-    async fn answer_mouse(
+    /// Sends what a request about the mice or the headphones answers, or the failure.
+    async fn answer_feed(
         &mut self,
         answer: Result<Vec<ServerMessage>, Failure>,
     ) -> Result<(), Closed> {
