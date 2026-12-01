@@ -133,8 +133,8 @@ it would cut the Sony application: the battery of the headphones is read on requ
 									Lecture…
 								{:else}
 									{device.battery ? 'Relire' : 'Lire'} la batterie<span class="sr-only">
-										de {device.label}</span
-									>
+										de {device.label}
+									</span>
 								{/if}
 							</button>
 						{/if}
@@ -196,8 +196,8 @@ it would cut the Sony application: the battery of the headphones is read on requ
 								onclick={() => run(view.kind, action.id)}
 							>
 								{action.name}<span class="sr-only">
-									de {moduleName(view.kind, deck.moduleOf(view.kind))}</span
-								>
+									de {moduleName(view.kind, deck.moduleOf(view.kind))}
+								</span>
 							</button>
 						{/if}
 					</li>

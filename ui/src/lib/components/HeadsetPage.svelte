@@ -91,9 +91,9 @@ controls show what they said.
 	<div class="flex flex-col gap-4">
 		<PageHeader title={headsets.headset.name}>
 			{#snippet chips()}
-				<span id="{uid}-link" class="chip" role="status"
-					><span class="sr-only">Connexion : </span>{LINK_LABELS[link]}</span
-				>
+				<span id="{uid}-link" class="chip" role="status">
+					<span class="sr-only">Connexion : </span>{LINK_LABELS[link]}
+				</span>
 				{#if battery}
 					<span class="chip"><BatteryBadge {battery} labelled /></span>
 				{/if}

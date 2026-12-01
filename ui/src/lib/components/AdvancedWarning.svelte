@@ -20,19 +20,19 @@ read where it matters, not only at the top of the page.
 		une option est écrite telle quelle, sans autre contrôle que sa forme. Certaines lancent un
 		programme (<code class="font-mono">ProxyCommand</code>,
 		<code class="font-mono">LocalCommand</code>, un <code class="font-mono">Match exec</code> d’un
-		fichier inclus…) ou affaiblissent la connexion (<code class="font-mono"
-			>StrictHostKeyChecking no</code
-		>) : n’ajoutez que ce que vous comprenez. Avant d’appliquer, ssh lit le fichier. S’il refuse une
-		option, la configuration reste enregistrée mais n’est pas appliquée, et un message le dit :
-		corrigez l’option ou supprimez-la, sinon plus aucune modification SSH n’est appliquée à
+		fichier inclus…) ou affaiblissent la connexion (<code class="font-mono">
+			StrictHostKeyChecking no
+		</code>) : n’ajoutez que ce que vous comprenez. Avant d’appliquer, ssh lit le fichier. S’il
+		refuse une option, la configuration reste enregistrée mais n’est pas appliquée, et un message le
+		dit : corrigez l’option ou supprimez-la, sinon plus aucune modification SSH n’est appliquée à
 		l’ordinateur.
 	{:else}
 		une option est écrite telle quelle, sans autre contrôle que sa forme. Certaines clés font
 		exécuter un programme à Git (<code class="font-mono">core.pager</code>,
 		<code class="font-mono">core.sshCommand</code>, <code class="font-mono">diff.tool</code>…) :
 		n’ajoutez que ce que vous comprenez. N’y mettez ni jeton ni mot de passe : la valeur est
-		affichée en clair, préférez une aide d’identification. Les alias (<code class="font-mono"
-			>alias.*</code
-		>) et les inclusions ont leur propre place et sont refusés ici.
+		affichée en clair, préférez une aide d’identification. Les alias (<code class="font-mono">
+			alias.*
+		</code>) et les inclusions ont leur propre place et sont refusés ici.
 	{/if}
 </p>
