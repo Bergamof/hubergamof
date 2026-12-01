@@ -155,7 +155,10 @@ impl TextRenderer {
         push_text(&mut svg, text, size, weight, 0.0, size, None);
         svg.push_str("</svg>");
         let tree = usvg::Tree::from_str(&svg, &self.options).map_err(RenderError::Svg)?;
-        Ok(tree.root().abs_bounding_box().width())
+        Ok(tree
+            .root()
+            .abs_bounding_box()
+            .map_or(0.0, |bounds| bounds.width()))
     }
 
     /// `text` shortened with an ellipsis so that it fits in `max_width` in
@@ -327,7 +330,7 @@ mod tests {
             r#"<svg xmlns="http://www.w3.org/2000/svg"><text y="{SIZE}" font-size="{SIZE}" {attributes}>00:00</text></svg>"#
         );
         let tree = usvg::Tree::from_str(&svg, text.source_svg_options()).unwrap();
-        tree.root().abs_bounding_box().width()
+        tree.root().abs_bounding_box().unwrap().width()
     }
 
     #[test]
