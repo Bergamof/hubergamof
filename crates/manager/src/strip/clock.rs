@@ -28,7 +28,7 @@ pub struct SystemClock;
 
 impl WallClock for SystemClock {
     fn now(&self) -> DateTime {
-        jiff::Zoned::now().datetime()
+        jiff::ZonedDateTime::now().datetime()
     }
 }
 
