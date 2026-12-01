@@ -7,3 +7,8 @@ engineStrict: true
 auditConfig:
   ignoreGhsas:
     - GHSA-fc5q-39xc-vjpf
+
+# GHSA-ghv9-86vm-4v8m : cross-spawn < 7.1.0 (injection de commande sous Windows) tiré par
+# eslint ; à retirer quand eslint exige lui-même une version corrigée.
+overrides:
+  cross-spawn: ^7.1.2
