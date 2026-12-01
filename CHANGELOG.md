@@ -23,6 +23,7 @@ et le projet respecte le [versionnement sémantique](https://semver.org/lang/fr/
 
 ### Corrigé
 
+- Sécurité : `cross-spawn` forcé en ^7.1.2 côté interface (GHSA-ghv9-86vm-4v8m, injection de commande sous Windows, tiré par eslint).
 - Sécurité : `curve25519-dalek` passe de 5.0.0 à 5.1.0 (RUSTSEC-2026-0620, calcul faux du backend AVX-512, que le binaire n'active pas) ; `cargo deny` repasse au vert.
 - Accueil : la page ne saute plus quand la liste des périphériques arrive (la place des cartes et de la liste de la barre latérale est réservée) ; le score de performance de Lighthouse repasse au-dessus de 0,9.
 - Image Docker : `libzstd1` est mis à jour à la construction (CVE-2026-124851, HIGH, corrigée dans Debian 13 par `1.5.7+dfsg-1+deb13u1` mais absente du digest épinglé de la base) ; le contrôle Trivy de la CI échouait sur `main`.
