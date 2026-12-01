@@ -340,9 +340,11 @@ Each form is sent as a whole; the line under the title says whether the manager 
 					</h2>
 					<p class="text-sm text-muted">
 						L’identité, la signature et les réglages que Git trouve dans d’autres fichiers (<code
-							class="font-mono">~/.gitconfig</code
-						>, <code class="font-mono">/etc/gitconfig</code>…), lus quand cette page s’ouvre. Ce que
-						vous enregistrez ici les remplace.
+							class="font-mono"
+						>
+							~/.gitconfig
+						</code>, <code class="font-mono">/etc/gitconfig</code>…), lus quand cette page s’ouvre.
+						Ce que vous enregistrez ici les remplace.
 					</p>
 					<GitSystemEntries entries={otherEntries} unreadable={deck.git.gitAvailable === false} />
 				</section>
