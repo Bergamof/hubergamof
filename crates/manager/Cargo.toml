@@ -33,8 +33,9 @@ anyhow.workspace = true
 async-trait.workspace = true
 # HTTP/1 + WebSocket only: no JSON/form extractors (messages are parsed by hand
 # to answer `invalidMessage` instead of rejecting the request).
-axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "tracing", "ws"] }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "query", "tokio", "tracing", "ws"] }
 base64.workspace = true
+hubergamof-headset.workspace = true
 hubergamof-module-api.workspace = true
 hubergamof-modules.workspace = true
 hubergamof-mouse.workspace = true
@@ -73,7 +74,7 @@ sha2 = "0.11.1"
 smithay-client-toolkit.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["fs", "io-std", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 x11rb.workspace = true

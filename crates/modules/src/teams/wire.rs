@@ -39,6 +39,10 @@ pub const MAX_ICON_BASE64: usize = 16 * 1024;
 /// decoding takes hundreds of megabytes.
 pub const MAX_ICON_SIDE: u32 = 256;
 
+/// Longest call duration accepted, in seconds (one week): a longer one is a
+/// misreading of the page, and the call then has no known duration.
+pub const MAX_CALL_SECONDS: u64 = 7 * 24 * 3600;
+
 /// Start of a PNG file.
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
@@ -231,6 +235,10 @@ pub enum BrowserReport {
         /// Unread conversations announced by the Conversation badge (the
         /// bubble).
         chats: u32,
+        /// Unread channels announced by the Teams badge; `0` from an older
+        /// extension, and when the application is not pinned to the rail.
+        #[serde(default)]
+        teams: u32,
     },
     /// The version of the extension, sent at every connection: the manager
     /// tells the user when it is not its own.
@@ -245,6 +253,12 @@ pub enum BrowserReport {
         /// The unread conversations, with their avatar when there is one.
         unread: Vec<UnreadConversation>,
     },
+    /// Names of the unread channels, read from the list of the Teams view.
+    #[serde(rename_all = "camelCase")]
+    Channels {
+        /// The unread channels; they have no avatar.
+        unread: Vec<UnreadConversation>,
+    },
     /// State of the call.
     #[serde(rename_all = "camelCase")]
     Call {
@@ -256,6 +270,9 @@ pub enum BrowserReport {
         camera_on: Option<bool>,
         /// Who is calling, while it rings.
         caller: Option<String>,
+        /// Seconds of the call, as Teams shows its duration; `None` when
+        /// unknown (and from an extension that does not read it).
+        elapsed_seconds: Option<u64>,
     },
     /// Meetings of the calendar, read when the calendar is open.
     #[serde(rename_all = "camelCase")]
@@ -291,6 +308,8 @@ pub enum Panel {
     Activity,
     /// The conversation list (the bubble).
     Chat,
+    /// The teams and their channels.
+    Teams,
 }
 
 /// A message to the extension.
@@ -312,6 +331,11 @@ pub enum ManagerRequest {
         /// The identifier, as reported.
         id: String,
     },
+    /// Show a channel the extension reported, by its identifier.
+    OpenChannel {
+        /// The identifier, as reported.
+        id: String,
+    },
 }
 
 /// `text` without control characters nor bidirectional overrides (which
@@ -324,6 +348,20 @@ fn bounded_text(text: &str) -> String {
         .collect::<String>()
         .trim()
         .to_owned()
+}
+
+/// `unread` with every name bounded, empty ones dropped, and no more than
+/// [`MAX_CONVERSATIONS`] kept.
+fn sanitized_unread(unread: Vec<UnreadConversation>) -> Vec<UnreadConversation> {
+    unread
+        .into_iter()
+        .map(|conversation| UnreadConversation {
+            name: bounded_text(&conversation.name),
+            ..conversation
+        })
+        .filter(|conversation| !conversation.name.is_empty())
+        .take(MAX_CONVERSATIONS)
+        .collect()
 }
 
 impl CallPhase {
@@ -342,26 +380,30 @@ impl BrowserReport {
     pub fn sanitized(self) -> Self {
         match self {
             Self::Unread { count } => Self::Unread { count },
-            Self::Badges { activity, chats } => Self::Badges { activity, chats },
+            Self::Badges {
+                activity,
+                chats,
+                teams,
+            } => Self::Badges {
+                activity,
+                chats,
+                teams,
+            },
             Self::Hello { version } => Self::Hello {
                 version: bounded_text(&version),
             },
             Self::Conversations { unread } => Self::Conversations {
-                unread: unread
-                    .into_iter()
-                    .map(|conversation| UnreadConversation {
-                        name: bounded_text(&conversation.name),
-                        ..conversation
-                    })
-                    .filter(|conversation| !conversation.name.is_empty())
-                    .take(MAX_CONVERSATIONS)
-                    .collect(),
+                unread: sanitized_unread(unread),
+            },
+            Self::Channels { unread } => Self::Channels {
+                unread: sanitized_unread(unread),
             },
             Self::Call {
                 phase,
                 muted,
                 camera_on,
                 caller,
+                elapsed_seconds,
             } => Self::Call {
                 phase,
                 muted,
@@ -369,6 +411,7 @@ impl BrowserReport {
                 caller: caller
                     .map(|caller| bounded_text(&caller))
                     .filter(|caller| !caller.is_empty()),
+                elapsed_seconds: elapsed_seconds.filter(|seconds| *seconds <= MAX_CALL_SECONDS),
             },
             Self::Meetings { items } => Self::Meetings {
                 items: items
@@ -451,6 +494,7 @@ mod tests {
                 muted: Some(true),
                 camera_on: None,
                 caller: None,
+                elapsed_seconds: None,
             }
         );
         let request = serde_json::to_string(&ManagerRequest::Do {
@@ -647,9 +691,17 @@ mod tests {
             report.clone().sanitized(),
             BrowserReport::Badges {
                 activity: 2,
-                chats: 3
-            }
+                chats: 3,
+                teams: 0
+            },
+            "an older extension sends no Teams counter"
         );
+        let report: BrowserReport =
+            serde_json::from_str(r#"{"type":"badges","activity":2,"chats":3,"teams":4}"#).unwrap();
+        assert!(matches!(
+            report.sanitized(),
+            BrowserReport::Badges { teams: 4, .. }
+        ));
         assert!(
             serde_json::from_str::<BrowserReport>(r#"{"type":"badges","activity":-1,"chats":0}"#)
                 .is_err()
@@ -674,6 +726,18 @@ mod tests {
             serde_json::to_string(&open).unwrap(),
             r#"{"type":"openConversation","id":"19:a"}"#
         );
+        let channel = ManagerRequest::OpenChannel { id: "19:c".into() };
+        assert_eq!(
+            serde_json::to_string(&channel).unwrap(),
+            r#"{"type":"openChannel","id":"19:c"}"#
+        );
+        let panel = ManagerRequest::OpenPanel {
+            panel: Panel::Teams,
+        };
+        assert_eq!(
+            serde_json::to_string(&panel).unwrap(),
+            r#"{"type":"openPanel","panel":"teams"}"#
+        );
         let act = ManagerRequest::Do {
             action: CallAction::HangUp,
         };
@@ -681,6 +745,29 @@ mod tests {
             serde_json::to_string(&act).unwrap(),
             r#"{"type":"do","action":"hangUp"}"#
         );
+    }
+
+    #[test]
+    fn the_unread_channels_are_bounded_like_the_conversations() {
+        let names = (0..MAX_CONVERSATIONS * 2)
+            .map(|n| format!("canal {n}"))
+            .chain([String::new(), "x".repeat(MAX_TEXT_CHARS * 2)])
+            .map(UnreadConversation::named)
+            .collect();
+        let BrowserReport::Channels { unread } =
+            (BrowserReport::Channels { unread: names }).sanitized()
+        else {
+            panic!("a list of channels stays one");
+        };
+        assert_eq!(unread.len(), MAX_CONVERSATIONS);
+        let report: BrowserReport = serde_json::from_str(
+            r#"{"type":"channels","unread":[{"name":"Général","id":"19:c"}]}"#,
+        )
+        .unwrap();
+        let BrowserReport::Channels { unread } = report.sanitized() else {
+            panic!("a list of channels stays one");
+        };
+        assert_eq!(unread[0].id.as_deref(), Some("19:c"));
     }
 
     #[test]
@@ -739,6 +826,7 @@ mod tests {
             muted: None,
             camera_on: None,
             caller: Some("Ali\u{202E}ce\u{2066}".into()),
+            elapsed_seconds: None,
         }
         .sanitized();
         assert!(matches!(
@@ -754,6 +842,7 @@ mod tests {
             muted: None,
             camera_on: None,
             caller: Some(" \n ".into()),
+            elapsed_seconds: None,
         }
         .sanitized();
         assert!(matches!(report, BrowserReport::Call { caller: None, .. }));
@@ -815,5 +904,31 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[test]
+    fn the_duration_of_a_call_is_optional_and_bounded() {
+        let read = |json: &str| {
+            serde_json::from_str::<BrowserReport>(json)
+                .unwrap()
+                .sanitized()
+        };
+        let elapsed = |report: BrowserReport| match report {
+            BrowserReport::Call {
+                elapsed_seconds, ..
+            } => elapsed_seconds,
+            other => panic!("not a call: {other:?}"),
+        };
+        let call = |extra: &str| {
+            format!(
+                r#"{{"type":"call","phase":"inCall","muted":null,"cameraOn":null,"caller":null{extra}}}"#
+            )
+        };
+        assert_eq!(elapsed(read(&call(""))), None);
+        assert_eq!(elapsed(read(&call(r#","elapsedSeconds":754"#))), Some(754));
+        let too_long = format!(r#","elapsedSeconds":{}"#, MAX_CALL_SECONDS + 1);
+        assert_eq!(elapsed(read(&call(&too_long))), None);
+        let longest = format!(r#","elapsedSeconds":{MAX_CALL_SECONDS}"#);
+        assert_eq!(elapsed(read(&call(&longest))), Some(MAX_CALL_SECONDS));
     }
 }

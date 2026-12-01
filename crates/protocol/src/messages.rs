@@ -4,9 +4,10 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    ApplicationModuleView, CatalogModule, DeviceConfig, DeviceInfo, HapticWaveform, LiveState,
-    ModuleKind, MouseBattery, MouseConfig, MouseInfo, MouseProblem, RadialMenuConfig,
-    UpdateSettings, UpdateStatus,
+    AmbientSound, ApplicationModuleView, CatalogModule, DeviceConfig, DeviceInfo, EqualizerChange,
+    GitConfig, GitSystemEntry, HapticWaveform, HeadsetInfo, HeadsetState, LiveState, MachineConfig,
+    ModuleKind, MouseConfig, MouseInfo, MouseProblem, RadialMenuConfig, SshConfig, SshSystemHost,
+    SystemAlias, UpdateSettings, UpdateStatus,
 };
 
 /// Message sent by the UI to the manager.
@@ -92,6 +93,49 @@ pub enum ClientMessage {
         /// The pattern to play.
         waveform: HapticWaveform,
     },
+    /// Follow a pair of headphones and open the link to their settings channel
+    /// if it is not open (the Sony app on a phone loses the channel then):
+    /// `headsetState` right away, then at every change. The link is not
+    /// opened again by itself once it is closed, see
+    /// [`ClientMessage::ResumeHeadset`]. Refused with
+    /// [`ErrorCode::UnknownDevice`] when the headphones are not connected to
+    /// this computer, [`ErrorCode::Unavailable`] when the manager does not
+    /// serve headphones.
+    SelectHeadset {
+        /// Bluetooth address of the headphones.
+        address: String,
+    },
+    /// Set the ambient sound of headphones the link is open to. Answered by
+    /// the `headsetState` that follows; refused with
+    /// [`ErrorCode::InvalidInput`] for a value the headphones do not accept,
+    /// [`ErrorCode::Unavailable`] when the link is not open, like
+    /// [`ErrorCode::UnknownDevice`] and [`ErrorCode::Locked`] otherwise.
+    SetHeadsetAmbient {
+        /// Bluetooth address of the headphones.
+        address: String,
+        /// What to set.
+        ambient: AmbientSound,
+    },
+    /// Change the equalizer of headphones the link is open to, answered and
+    /// refused like [`ClientMessage::SetHeadsetAmbient`].
+    SetHeadsetEqualizer {
+        /// Bluetooth address of the headphones.
+        address: String,
+        /// What to change.
+        equalizer: EqualizerChange,
+    },
+    /// Close the link to the headphones on purpose, to leave their settings
+    /// channel to another app. Answered by `headsetState`.
+    ReleaseHeadset {
+        /// Bluetooth address of the headphones.
+        address: String,
+    },
+    /// Open the link again after it was released or cut (by the Sony app, for
+    /// instance, which then loses the channel). Answered by `headsetState`.
+    ResumeHeadset {
+        /// Bluetooth address of the headphones.
+        address: String,
+    },
     /// Replace the configuration of the radial menu, like
     /// [`ClientMessage::UpdateMouseConfig`]; answered by `radialMenu` to
     /// every client.
@@ -124,6 +168,44 @@ pub enum ClientMessage {
         /// Its new settings, as described by its catalog entry.
         settings: serde_json::Value,
     },
+    /// Read the machine again: its configuration and the aliases found on the
+    /// computer. Sent when the machine page is shown, the only time the
+    /// computer is looked at. Answered by `machine`.
+    RefreshMachine,
+    /// Replace the configuration of the machine, like
+    /// [`ClientMessage::UpdateRadialMenu`]; the aliases enabled are written on
+    /// the computer, the others removed from it. Answered by `machine` to
+    /// every client; refused with [`ErrorCode::Locked`] while the computer is
+    /// locked, [`ErrorCode::InvalidConfig`] or [`ErrorCode::StaleRevision`].
+    UpdateMachine {
+        /// The new configuration, based on the current revision.
+        config: MachineConfig,
+    },
+    /// Read the Git configuration again: what HuBergamof saved and what the
+    /// computer holds besides. Sent when the Git page is shown, the only time
+    /// the computer is looked at. Answered by `git`.
+    RefreshGit,
+    /// Replace the Git configuration, like [`ClientMessage::UpdateMachine`]:
+    /// what is enabled is written on the computer, the rest removed from it.
+    /// Answered by `git` to every client; refused with [`ErrorCode::Locked`],
+    /// [`ErrorCode::InvalidConfig`] or [`ErrorCode::StaleRevision`].
+    UpdateGit {
+        /// The new configuration, based on the current revision.
+        config: GitConfig,
+    },
+    /// Read the SSH configuration again: what HuBergamof saved and the hosts
+    /// the computer holds besides. Sent when the SSH page is shown, the only
+    /// time the computer is looked at. Answered by `ssh`.
+    RefreshSsh,
+    /// Replace the SSH configuration, like [`ClientMessage::UpdateGit`]: the
+    /// hosts that are enabled are written on the computer, the rest removed
+    /// from it. Answered by `ssh` to every client; refused with
+    /// [`ErrorCode::Locked`], [`ErrorCode::InvalidConfig`] or
+    /// [`ErrorCode::StaleRevision`].
+    UpdateSsh {
+        /// The new configuration, based on the current revision.
+        config: SshConfig,
+    },
     /// Check for a newer release now, instead of waiting for the next
     /// periodic check. The outcome arrives as [`ServerMessage::UpdateStatus`].
     CheckForUpdates,
@@ -135,6 +217,13 @@ pub enum ClientMessage {
     /// Answered by [`ServerMessage::UpdateSettings`].
     SetAutoInstall {
         /// Install automatically.
+        enabled: bool,
+    },
+    /// Choose whether the manager looks for a newer release once a day (a check
+    /// asked for with `checkForUpdates` is made anyway). Answered by
+    /// [`ServerMessage::UpdateSettings`].
+    SetUpdateCheck {
+        /// Check once a day.
         enabled: bool,
     },
     /// Keep-alive request, answered by [`ServerMessage::Pong`].
@@ -173,17 +262,29 @@ pub enum ServerMessage {
         /// Current configuration.
         config: MouseConfig,
     },
-    /// What a mouse the client selected refused of its configuration, and its
-    /// battery: sent after its `mouseConfig`, then each time either changes
-    /// (no problem means the mouse took everything).
+    /// What a mouse the client selected refused of its configuration: sent
+    /// after its `mouseConfig`, then each time it changes (no problem means the
+    /// mouse took everything). The battery is in `mice`.
     MouseStatus {
         /// Mouse serial.
         serial: String,
         /// The settings the mouse refused.
         problems: Vec<MouseProblem>,
-        /// Its battery, once read; absent while unknown.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        battery: Option<MouseBattery>,
+    },
+    /// Headphones currently connected to this computer: sent after `mice`,
+    /// then at every connection or disconnection. Not sent when the manager
+    /// does not serve headphones.
+    Headsets {
+        /// Connected headphones.
+        headsets: Vec<HeadsetInfo>,
+    },
+    /// What is known of headphones the client selected: sent after
+    /// `selectHeadset`, then at every change.
+    HeadsetState {
+        /// Bluetooth address of the headphones.
+        address: String,
+        /// What is known of them.
+        state: HeadsetState,
     },
     /// Current configuration of the radial menu: sent after `mice`, then at
     /// every change.
@@ -197,6 +298,36 @@ pub enum ServerMessage {
     ApplicationModules {
         /// One entry per module.
         modules: Vec<ApplicationModuleView>,
+    },
+    /// The configuration of the machine and the aliases found on the computer
+    /// that it does not manage: sent after `refreshMachine` and `updateMachine`
+    /// (never otherwise: the computer is not watched).
+    Machine {
+        /// Current configuration.
+        config: MachineConfig,
+        /// Aliases of the shell startup files, not managed by HuBergamof.
+        system_aliases: Vec<SystemAlias>,
+    },
+    /// The Git configuration and what the computer holds besides: sent after
+    /// `refreshGit` and `updateGit` (never otherwise: the computer is not
+    /// watched).
+    Git {
+        /// Current configuration.
+        config: GitConfig,
+        /// Values HuBergamof manages that Git also finds elsewhere.
+        system_entries: Vec<GitSystemEntry>,
+        /// Whether the `git` program was found: without it nothing can be read
+        /// from the computer.
+        git_available: bool,
+    },
+    /// The SSH configuration and the hosts the computer holds besides: sent
+    /// after `refreshSsh` and `updateSsh` (never otherwise: the computer is not
+    /// watched).
+    Ssh {
+        /// Current configuration.
+        config: SshConfig,
+        /// Hosts of `~/.ssh/config` that HuBergamof does not manage.
+        system_hosts: Vec<SshSystemHost>,
     },
     /// Whether the computer is locked: sent after `moduleCatalog`, then at
     /// every change. While it is, the manager refuses everything that acts or
@@ -281,6 +412,10 @@ pub enum ErrorCode {
     /// The computer is locked: nothing is done from the interface until it
     /// is unlocked.
     Locked,
+    /// The configuration was saved but could not be put on the computer (a
+    /// file that cannot be written, an option `ssh` refuses): it stays saved,
+    /// and what is wrong is to be corrected or removed.
+    NotApplied,
     /// Unexpected failure inside the manager.
     Internal,
 }

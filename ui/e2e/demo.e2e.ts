@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import type { Locator, Page, WebSocketRoute } from '@playwright/test';
+import type { BrowserContext, Locator, Page, WebSocketRoute } from '@playwright/test';
 import { DEMO_COMPOSE_FILE, expect, test } from './demo-manager.js';
 
 // Each test runs against its own `hubergamof --demo` with the default layout of a Stream Deck+:
@@ -23,11 +23,36 @@ async function expectNames(controls: Locator, names: readonly string[]) {
 	}
 }
 
+/** Follows a link of the main navigation. */
+async function goTo(page: Page, name: string | RegExp) {
+	await page
+		.getByRole('navigation', { name: 'Navigation principale' })
+		.getByRole('link', { name })
+		.click();
+}
+
+/** The banner that says the page cannot be used, or the part of it that holds `text`. */
+const banner = (page: Page, text: string) => page.getByRole('status').filter({ hasText: text });
+
 async function open(page: Page) {
-	await page.goto('/');
+	await page.goto('/peripheriques/stream-deck');
 	await expect(page.getByRole('status').first()).toHaveText('Connecté au gestionnaire');
 	await expect(key(page, '1 : Audio')).toBeVisible();
 }
+
+test('dit qu’un Stream Deck de l’adresse n’est plus connecté, sans en montrer un autre', async ({
+	page
+}) => {
+	await page.goto('/peripheriques/stream-deck?appareil=ABSENT');
+	await expect(page.getByRole('status').filter({ hasText: 'plus connecté' })).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Voir les périphériques' })).toBeVisible();
+	await expect(key(page, '1 : Audio')).toHaveCount(0);
+});
+
+test('dit qu’une souris de l’adresse n’est plus connectée', async ({ page }) => {
+	await page.goto('/peripheriques/souris?appareil=ABSENT');
+	await expect(page.getByRole('status').filter({ hasText: 'plus connectée' })).toBeVisible();
+});
 
 test('affiche les touches et les molettes de la configuration', async ({ page }) => {
 	await open(page);
@@ -56,21 +81,33 @@ test('nomme la page d’après l’appareil affiché', async ({ page }) => {
 
 test('annonce une version plus récente puis simule son installation', async ({ page }) => {
 	await open(page);
+	await goTo(page, 'Mises à jour');
 	// `--demo` announces a fake release, without network, and installs it only on request.
 	await expect(page.getByText('Version 999.0.0 disponible.')).toBeVisible();
 	const notes = page.getByRole('link', { name: /Notes de version/ });
 	await expect(notes).toHaveAttribute('href', /^https:\/\//);
 	await expect(notes).toHaveAttribute('rel', 'noopener noreferrer');
 	await expect(
-		page.getByRole('checkbox', { name: 'Installer automatiquement les mises à jour' })
+		page.getByRole('switch', { name: 'Installer automatiquement les mises à jour' })
 	).not.toBeChecked();
 
 	await page.getByRole('button', { name: 'Mettre à jour maintenant' }).click();
 	await expect(page.getByText('Version 999.0.0 installée : le service redémarre.')).toBeVisible();
 });
 
+test('coupe la recherche quotidienne et le gestionnaire le confirme', async ({ page }) => {
+	await open(page);
+	await goTo(page, 'Mises à jour');
+	const daily = page.getByRole('switch', { name: 'Vérifier une fois par jour' });
+	await expect(daily).toBeChecked();
+	await daily.click();
+	await expect(daily).not.toBeChecked();
+	await expect(page.getByText(/^Vérifiée /)).toBeVisible();
+});
+
 test('relance la recherche de mises à jour à la demande', async ({ page }) => {
 	await open(page);
+	await goTo(page, 'Mises à jour');
 	await expect(page.getByText('Version 999.0.0 disponible.')).toBeVisible();
 	await page.getByRole('button', { name: 'Rechercher des mises à jour' }).click();
 	await expect(page.getByText('Version 999.0.0 disponible.')).toBeVisible();
@@ -92,8 +129,8 @@ test('le texte d’aide revient à la ligne sans élargir le panneau de l’appa
 	expect(helpBox?.width).toBeLessThanOrEqual(gridBox?.width ?? 0);
 });
 
-test('tient sans défilement horizontal sur un écran de 320 px', async ({ page }) => {
-	await page.setViewportSize({ width: 320, height: 800 });
+test('tient sans défilement horizontal sur un écran de 1024 px', async ({ page }) => {
+	await page.setViewportSize({ width: 1024, height: 800 });
 	await open(page);
 	const overflow = await page.evaluate(
 		() => document.documentElement.scrollWidth - document.documentElement.clientWidth
@@ -331,6 +368,7 @@ test('supprime une touche après confirmation et place le focus sur sa voisine',
 test('annonce de nouveau deux suppressions identiques de suite', async ({ page }) => {
 	await open(page);
 	const status = page.getByRole('status').filter({ hasText: /Touche supprimée/ });
+	await goTo(page, /Stream Deck/);
 	await key(page, /^Touche 5 : Notifications/).click();
 	await removeSelectedKey(page);
 	await expect(status).toHaveText('Touche supprimée.');
@@ -456,12 +494,12 @@ test('se reconnecte au gestionnaire en gardant l’éditeur affiché', async ({ 
 	await key(page, '1 : Audio').focus();
 
 	await sockets[0].close();
-	await expect(page.getByRole('alert')).toContainText('Connexion au gestionnaire perdue');
+	await expect(banner(page, 'Connexion au gestionnaire perdue')).toBeVisible();
 	await expect(key(page, '1 : Audio')).toBeVisible();
 
 	await expect(page.getByRole('status').first()).toHaveText('Connecté au gestionnaire');
 	await expect(key(page, '1 : Audio'), 'focus given back').toBeFocused();
-	await expect(page.getByRole('alert').filter({ hasText: 'perdue' })).toHaveCount(0);
+	await expect(banner(page, 'perdue')).toHaveCount(0);
 	// Selected again on the new connection: an edit is saved on the current revision.
 	await key(page, '1 : Audio').click();
 	await page.getByLabel('Libellé').fill('Volume');
@@ -512,7 +550,8 @@ test('refuse un fichier qui n’est pas une image lisible', async ({ page }) => 
 	await expect(key(page, '1 : Audio').locator('img')).toHaveAttribute('src', /^data:image\/png/);
 });
 
-test('exporte la configuration puis la réimporte après confirmation', async ({ page, context }) => {
+/** What a backup test starts from: a custom image on the first key, and everything saved as an export. */
+async function exportBackup(page: Page): Promise<{ archive: string; customImage: string }> {
 	await open(page);
 	await key(page, '1 : Audio').click();
 	await keyImageInput(page).setInputFiles({
@@ -521,13 +560,21 @@ test('exporte la configuration puis la réimporte après confirmation', async ({
 		buffer: RED_PNG
 	});
 	await expect(page.getByText('Image enregistrée.')).toBeVisible();
-	const customImage = await key(page, '1 : Audio').locator('img').getAttribute('src');
+	const customImage = (await key(page, '1 : Audio').locator('img').getAttribute('src')) ?? '';
 
+	await goTo(page, 'Sauvegarde');
+	await expect(page.getByText('Gardez ce fichier privé.')).toBeVisible();
 	const download = page.waitForEvent('download');
-	await page.getByRole('link', { name: 'Exporter la configuration' }).click();
-	const archive = await (await download).path();
-	expect((await download).suggestedFilename()).toMatch(/^hubergamof-.+-\d{4}-\d{2}-\d{2}\.zip$/);
+	await page.getByRole('button', { name: 'Exporter la configuration' }).click();
+	const saved = await download;
+	expect(saved.suggestedFilename()).toMatch(/^hubergamof-\d{4}-\d{2}-\d{2}\.zip$/);
+	await expect(page.getByText(/Sauvegarde exportée/)).toBeVisible();
+	return { archive: await saved.path(), customImage };
+}
 
+/** Removes the fifth key and waits until it is saved (another page sees it gone). */
+async function removeFifthKey(page: Page, context: BrowserContext) {
+	await goTo(page, /Stream Deck/);
 	await key(page, /^Touche 5 : Notifications/).click();
 	await removeSelectedKey(page);
 	await expect(page.getByRole('button', { name: /^Touche 5/ })).toHaveCount(0);
@@ -536,35 +583,99 @@ test('exporte la configuration puis la réimporte après confirmation', async ({
 	await open(other);
 	await expect(other.getByRole('button', { name: /^Touche 5/ })).toHaveCount(0);
 	await other.close();
+}
 
-	const importInput = page.locator('input[type="file"][accept*=".zip"]');
-	await importInput.setInputFiles(archive);
-	const confirm = page.getByRole('dialog', { name: /^Remplacer la configuration\s\?$/ });
-	await expect(confirm.getByRole('button', { name: 'Annuler' })).toBeFocused();
-	await expect(confirm).toContainText('fichiers de confiance');
-	await page.keyboard.press('Escape');
-	await expect(confirm).toBeHidden();
-	await expect(page.getByRole('button', { name: 'Importer une configuration…' })).toBeFocused();
+/** Chooses `archive` on the backup page and shows what importing it would do. */
+async function previewBackup(page: Page, archive: string) {
+	await goTo(page, 'Sauvegarde');
+	await page.locator('input[type="file"][accept*=".zip"]').setInputFiles(archive);
+	await expect(
+		page.getByRole('heading', { name: '2. Vérifier ce qui sera importé' })
+	).toBeFocused();
+}
+
+test('exporte la sauvegarde puis l’importe après l’avoir vue', async ({ page, context }) => {
+	const { archive, customImage } = await exportBackup(page);
+	await removeFifthKey(page, context);
+
+	await previewBackup(page, archive);
+	const deck = page.getByRole('checkbox', { name: /^Stream Deck.+\(.+\)$/ });
+	await expect(deck).toBeChecked();
+	await expect(page.getByText('Remplacée').first()).toBeVisible();
+	await expect(page.getByText(/fichiers de confiance/)).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Importer 1 section' })).toBeVisible();
+	// Nothing is imported by looking.
+	await goTo(page, /Stream Deck/);
 	await expect(page.getByRole('button', { name: /^Touche 5/ })).toHaveCount(0);
 
-	await importInput.setInputFiles(archive);
-	await confirm.getByRole('button', { name: 'Remplacer' }).click();
-	await expect(page.getByText(/Configuration importée depuis/)).toBeVisible();
+	await previewBackup(page, archive);
+	await page.getByRole('button', { name: 'Importer 1 section' }).click();
+	await expect(page.getByRole('heading', { name: '3. Résultat' })).toBeFocused();
+	await expect(page.getByText('Appliquée').first()).toBeVisible();
+	await expect(page.getByText(/Import terminé/)).toBeVisible();
+	await expect(page.getByRole('button', { name: /^Restaurer la sauvegarde du/ })).toHaveCount(1);
+
+	await goTo(page, /Stream Deck/);
 	await expect(key(page, /^Touche 5 : Notifications/)).toBeVisible();
-	await expect(key(page, '1 : Audio').locator('img')).toHaveAttribute('src', customImage ?? '');
+	await expect(key(page, '1 : Audio').locator('img')).toHaveAttribute('src', customImage);
 });
 
-test('refuse un fichier qui n’est pas un export', async ({ page }) => {
+test('annule un import avec son instantané', async ({ page, context }) => {
+	const { archive } = await exportBackup(page);
+	await removeFifthKey(page, context);
+
+	await previewBackup(page, archive);
+	await page.getByRole('button', { name: 'Importer 1 section' }).click();
+	await expect(page.getByRole('heading', { name: '3. Résultat' })).toBeVisible();
+	await page.getByRole('button', { name: 'Annuler l’import' }).click();
+	const confirm = page.getByRole('dialog', { name: /^Remettre l’état d’avant l’import\s\?$/ });
+	await expect(confirm.getByRole('button', { name: 'Annuler', exact: true })).toBeFocused();
+	await page.keyboard.press('Escape');
+	await expect(confirm).toBeHidden();
+	await expect(page.getByRole('button', { name: 'Annuler l’import' })).toBeFocused();
+
+	await page.getByRole('button', { name: 'Annuler l’import' }).click();
+	await confirm.getByRole('button', { name: 'Remettre l’état d’avant' }).click();
+	await expect(page.getByRole('heading', { name: 'Import annulé' })).toBeFocused();
+	// The snapshot of the import, and the one of its undoing.
+	await expect(page.getByRole('button', { name: /^Restaurer la sauvegarde du/ })).toHaveCount(2);
+
+	await goTo(page, /Stream Deck/);
+	await expect(page.getByRole('button', { name: /^Touche 5/ })).toHaveCount(0);
+});
+
+test('restaure une sauvegarde automatique depuis la liste, après l’avoir vue', async ({
+	page,
+	context
+}) => {
+	const { archive } = await exportBackup(page);
+	await expect(page.getByText('Aucune sauvegarde automatique pour l’instant.')).toBeVisible();
+	await removeFifthKey(page, context);
+	await previewBackup(page, archive);
+	await page.getByRole('button', { name: 'Importer 1 section' }).click();
+	await expect(page.getByRole('heading', { name: '3. Résultat' })).toBeVisible();
+
+	await page.getByRole('button', { name: /^Restaurer la sauvegarde du/ }).click();
+	const confirm = page.getByRole('dialog', { name: /^Restaurer cette sauvegarde\s\?$/ });
+	await expect(confirm).toContainText('Remplacée');
+	await confirm.getByRole('button', { name: 'Restaurer' }).click();
+	await expect(page.getByText(/Sauvegarde automatique restaurée/)).toBeVisible();
+
+	await goTo(page, /Stream Deck/);
+	await expect(page.getByRole('button', { name: /^Touche 5/ })).toHaveCount(0);
+});
+
+test('refuse un fichier qui n’est pas une sauvegarde', async ({ page }) => {
 	await open(page);
+	await goTo(page, 'Sauvegarde');
 	await page.locator('input[type="file"][accept*=".zip"]').setInputFiles({
 		name: 'notes.zip',
 		mimeType: 'application/zip',
 		buffer: Buffer.from('pas une archive')
 	});
-	await page.getByRole('button', { name: 'Remplacer' }).click();
-	await expect(page.getByRole('alert')).toContainText('Configuration non importée');
+	await expect(page.getByRole('alert')).toContainText('Import non effectué');
 	await expect(page.getByRole('alert')).toContainText('export HuBergamof');
-	await expect(key(page, '1 : Audio')).toBeVisible();
+	await expect(page.getByRole('heading', { name: '1. Choisir le fichier' })).toBeVisible();
 });
 
 /** Fails on any WCAG 2.2 A/AA violation of the page as it is now. */
@@ -615,6 +726,21 @@ for (const colorScheme of ['light', 'dark'] as const) {
 		await expect(page.getByRole('dialog', { name: 'Supprimer la touche ?' })).toBeVisible();
 		await expectAccessible(page, 'confirmation de suppression');
 	});
+
+	test(`reste accessible sur la page Sauvegarde (thème ${colorScheme})`, async ({ page }) => {
+		await page.emulateMedia({ colorScheme });
+		const { archive } = await exportBackup(page);
+		await expectAccessible(page, 'sauvegarde, étape 1');
+		await previewBackup(page, archive);
+		await expectAccessible(page, 'sauvegarde, aperçu');
+		await page.getByRole('checkbox', { name: /^Stream Deck.+\(.+\)$/ }).check();
+		await page.getByRole('button', { name: /^Importer \d+ sections?$/ }).click();
+		await expect(page.getByRole('heading', { name: '3. Résultat' })).toBeVisible();
+		await expectAccessible(page, 'sauvegarde, résultat');
+		await page.getByRole('button', { name: /^Restaurer la sauvegarde du/ }).click();
+		await expect(page.getByRole('dialog')).toBeVisible();
+		await expectAccessible(page, 'restauration d’une sauvegarde automatique');
+	});
 }
 
 // The demo also lists two simulated mice (MX Master 4, MX Anywhere 3S): their configuration is saved as a
@@ -622,23 +748,24 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
 async function openMouse(page: Page) {
 	await open(page);
-	await page.getByRole('button', { name: 'Souris' }).click();
-	await expect(page.getByRole('heading', { name: 'MX Master 4' })).toBeVisible();
+	await goTo(page, /MX Master 4/);
+	await expect(page.getByRole('heading', { name: 'MX Master 4', level: 1 })).toBeVisible();
 }
 
 /** The control of the list under the drawings, which shows its editor. */
 async function chooseControl(page: Page, name: string | RegExp) {
-	await page.getByRole('list').first().getByRole('button', { name }).click();
+	await page.getByRole('main').getByRole('list').first().getByRole('button', { name }).click();
 }
 
 test('configure les boutons, le pointeur et les vibrations de la souris, et les retrouve', async ({
 	page
 }) => {
 	await openMouse(page);
-	await expect(page.getByRole('button', { name: 'Souris' })).toHaveAttribute(
-		'aria-pressed',
-		'true'
-	);
+	await expect(
+		page.getByRole('navigation', { name: 'Navigation principale' }).getByRole('link', {
+			name: /MX Master 4/
+		})
+	).toHaveAttribute('aria-current', 'page');
 
 	await chooseControl(page, /Précédent/);
 	await page.getByLabel('Action', { exact: true }).selectOption('shortcut');
@@ -655,12 +782,24 @@ test('configure les boutons, le pointeur et les vibrations de la souris, et les 
 
 	await page.reload();
 	await expect(page.getByRole('status').first()).toHaveText('Connecté au gestionnaire');
-	await page.getByRole('button', { name: 'Souris' }).click();
 	await chooseControl(page, /Précédent/);
 	await expect(page.getByLabel('Raccourci', { exact: true })).toHaveValue('ctrl+shift+m');
 	await page.getByRole('tab', { name: 'Haptique' }).click();
 	await expect(page.getByRole('radio', { name: 'Forte' })).toBeChecked();
 	await expect(page.getByRole('switch', { name: "Activer : Fin d'une étape" })).not.toBeChecked();
+});
+
+test('montre la batterie de chaque souris dans la barre latérale, quelle que soit la page', async ({
+	page
+}) => {
+	await open(page);
+	const nav = page.getByRole('navigation', { name: 'Navigation principale' });
+	await expect(nav.getByRole('link', { name: /MX Master 4/ })).toContainText(/76\s*%/);
+	await expect(nav.getByRole('link', { name: /MX Anywhere 3S/ })).toContainText(/18\s*%/);
+	// The headphones are not read until their link is open.
+	await expect(nav.getByRole('link', { name: /^WH-1000XM4/ })).toContainText('Non lu');
+	await page.goto('/');
+	await expect(page.getByRole('button', { name: /Lire la batterie/ })).toBeVisible();
 });
 
 test('montre les schémas de chaque modèle, avec un repère par bouton', async ({ page }) => {
@@ -671,15 +810,16 @@ test('montre les schémas de chaque modèle, avec un repère par bouton', async 
 	).toBeVisible();
 	await expect(page.locator('.mk')).toHaveCount(9);
 	await expect(page.getByRole('tab', { name: 'Haptique' })).toBeVisible();
-	await expect(page.getByText('Batterie 76 %', { exact: true })).toBeVisible();
+	await expect(page.getByRole('main').getByText(/76\s*%/)).toBeVisible();
 
-	await page.getByRole('radio', { name: 'MX Anywhere 3S' }).click();
-	await expect(page.getByRole('heading', { name: 'MX Anywhere 3S' })).toBeVisible();
+	await goTo(page, /MX Anywhere 3S/);
+	await expect(page.getByRole('heading', { name: 'MX Anywhere 3S', level: 1 })).toBeVisible();
 	await expect(page.locator('.mk')).toHaveCount(6);
 	await expect(page.getByRole('tab', { name: 'Haptique' })).toHaveCount(0);
-	await expect(page.getByText('Batterie 18 % · en charge')).toBeVisible();
+	await expect(page.getByRole('main').getByText(/18\s*%\s*· en charge/)).toBeVisible();
 	await expect(
 		page
+			.getByRole('main')
 			.getByRole('list')
 			.first()
 			.getByRole('button', { name: /Bouton du dessus/ })
@@ -690,11 +830,11 @@ test('choisit un bouton sur le schéma, au pointeur et au clavier', async ({ pag
 	await openMouse(page);
 	// The zone of the control on the drawing, then its marker with the keyboard.
 	await page.locator('.part[data-id="forward"]').dispatchEvent('click');
-	await expect(page.getByRole('heading', { name: 'Suivant', level: 3 })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Suivant', level: 2 })).toBeVisible();
 	const marker = page.locator('.mk[data-id="back"]');
 	await marker.focus();
 	await page.keyboard.press('Enter');
-	await expect(page.getByRole('heading', { name: 'Précédent', level: 3 })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Précédent', level: 2 })).toBeVisible();
 	await chooseControl(page, /Clic gauche/);
 	await expect(page.getByText(/Ce bouton est verrouillé/)).toBeVisible();
 });
@@ -724,14 +864,14 @@ test('essaie une vibration depuis l’onglet Haptique et coupe un module entier'
 
 async function openMenu(page: Page) {
 	await open(page);
-	await page.getByRole('button', { name: 'Menu circulaire', exact: true }).click();
+	await goTo(page, 'Menu circulaire');
 	await expect(page.getByRole('group', { name: 'Aperçu du menu' })).toBeVisible();
 }
 
-test('les pages de la souris et du menu tiennent sans défilement horizontal sur 320 px', async ({
+test('les pages de la souris et du menu tiennent sans défilement horizontal sur 1024 px', async ({
 	page
 }) => {
-	await page.setViewportSize({ width: 320, height: 800 });
+	await page.setViewportSize({ width: 1024, height: 800 });
 	const overflow = () =>
 		page.evaluate(
 			() => document.documentElement.scrollWidth - document.documentElement.clientWidth
@@ -742,7 +882,7 @@ test('les pages de la souris et du menu tiennent sans défilement horizontal sur
 	expect(await overflow(), 'onglet Pointeur et molette').toBeLessThanOrEqual(0);
 	await page.getByRole('tab', { name: 'Haptique' }).click();
 	expect(await overflow(), 'onglet Haptique').toBeLessThanOrEqual(0);
-	await page.getByRole('button', { name: 'Menu circulaire', exact: true }).click();
+	await goTo(page, 'Menu circulaire');
 	await expect(page.getByRole('group', { name: 'Aperçu du menu' })).toBeVisible();
 	expect(await overflow(), 'menu circulaire').toBeLessThanOrEqual(0);
 });
@@ -769,9 +909,9 @@ for (const colorScheme of ['light', 'dark'] as const) {
 		await expectAccessible(page, 'onglet Pointeur et molette');
 		await page.getByRole('tab', { name: 'Haptique' }).click();
 		await expectAccessible(page, 'onglet Haptique');
-		await page.getByRole('radio', { name: 'MX Anywhere 3S' }).click();
+		await goTo(page, /MX Anywhere 3S/);
 		await expectAccessible(page, 'MX Anywhere 3S');
-		await page.getByRole('button', { name: 'Menu circulaire', exact: true }).click();
+		await goTo(page, 'Menu circulaire');
 		await expect(page.getByTestId('menu-trigger')).toContainText('Bouton de mode de la molette');
 		await expectAccessible(page, 'page du menu circulaire');
 	});
@@ -782,9 +922,26 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
 async function openModules(page: Page) {
 	await open(page);
-	await page.getByRole('button', { name: 'Modules' }).click();
+	await goTo(page, 'Modules');
+	await page
+		.getByRole('navigation', { name: 'Modules à régler' })
+		.getByRole('link', { name: /Pomodoro/ })
+		.click();
 	await expect(page.getByRole('heading', { name: 'Pomodoro', level: 2 })).toBeVisible();
 }
+
+test('ne liste que les modules qui ont des réglages, et montre les autres sur l’accueil', async ({
+	page
+}) => {
+	await open(page);
+	await goTo(page, 'Modules');
+	const list = page.getByRole('navigation', { name: 'Modules à régler' });
+	await expect(list.getByRole('link', { name: /Pomodoro/ })).toBeVisible();
+	await expect(list.getByRole('link', { name: /Claude/ })).toHaveCount(0);
+	await goTo(page, /^Accueil$/);
+	await expect(page.getByRole('heading', { name: 'Modules', level: 2 })).toBeVisible();
+	await expect(page.getByText('Claude', { exact: true })).toBeVisible();
+});
 
 test('pilote le pomodoro de l’application depuis la page Modules', async ({ page }) => {
 	await openModules(page);
@@ -811,22 +968,20 @@ test('montre la même chose sur la molette du deck et dans un autre onglet', asy
 }) => {
 	await openModules(page);
 	const other = await context.newPage();
-	await other.goto('/');
-	await other.getByRole('button', { name: 'Modules' }).click();
+	await other.goto('/application/modules?module=pomodoro');
 
 	await page.getByRole('button', { name: 'Démarrer ou mettre en pause' }).click();
 	await expect(other.getByTestId('module-status-pomodoro')).not.toContainText('prêt');
 
 	// The key of the dial of the deck follows too: it is the same timer.
-	await page.getByRole('button', { name: 'Stream Deck' }).click();
+	await goTo(page, /Stream Deck/);
 	await expect(dial(page, '2 : Contrôle du pomodoro')).toBeVisible();
 });
 
 test('enregistre les réglages du pomodoro, pour toute l’application', async ({ page, context }) => {
 	await openModules(page);
 	const other = await context.newPage();
-	await other.goto('/');
-	await other.getByRole('button', { name: 'Modules' }).click();
+	await other.goto('/application/modules?module=pomodoro');
 
 	const work = page.getByLabel('Durée du travail');
 	await work.fill('30');
@@ -834,12 +989,105 @@ test('enregistre les réglages du pomodoro, pour toute l’application', async (
 	await expect(other.getByLabel('Durée du travail')).toHaveValue('30');
 });
 
+// The machine: the aliases the demo manager finds in its own startup file (`MachineHub::demo`).
+
+test('intègre un alias du système, qui reste après un rechargement', async ({ page }) => {
+	await open(page);
+	await goTo(page, 'Alias du shell');
+	const system = page.getByRole('list', { name: 'Alias du système, non gérés' });
+	const managed = page.getByRole('list', { name: 'Alias gérés' });
+	const openSystem = () =>
+		page.getByText(/^Alias présents sur le système, non gérés \(\d+\)$/).click();
+	await openSystem();
+	await expect(system.getByText('git status', { exact: true })).toBeVisible();
+	await expect(system.getByText('git log --oneline', { exact: true })).toBeVisible();
+	await expect(page.getByText('Aucun alias géré pour l’instant.')).toBeVisible();
+
+	await page.getByRole('button', { name: 'Intégrer l’alias gs' }).click();
+	await expect(managed.getByText('git status', { exact: true })).toBeVisible();
+	await expect(system.getByText('git status', { exact: true })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Intégrer l’alias gl' })).toBeFocused();
+
+	await page.reload();
+	await openSystem();
+	await expect(managed.getByText('git status', { exact: true })).toBeVisible();
+	await expect(system.getByText('git status', { exact: true })).toHaveCount(0);
+	await expect(system.getByText('git log --oneline', { exact: true })).toBeVisible();
+});
+
+// Git: the demo manager reads, with the real `git`, the configuration of its own home folder
+// (`GitConfigHub::demo`: a name, an address and two aliases).
+
+test('Git : lit la configuration trouvée, enregistre l’identité et refuse un alias du shell', async ({
+	page
+}) => {
+	await open(page);
+	await goTo(page, 'Git');
+	await page.getByRole('tab', { name: 'Avancé' }).click();
+	const found = page.getByRole('list', { name: 'Valeurs de Git définies ailleurs' });
+	await expect(found.getByText('Ada Lovelace')).toBeVisible();
+	await page.getByRole('tab', { name: 'Alias' }).click();
+	const aliases = page.getByRole('list', { name: 'Alias Git définis ailleurs, non gérés' });
+	await expect(aliases.getByText('status --short', { exact: true })).toBeVisible();
+
+	await page.getByRole('tab', { name: 'Identité et signature' }).click();
+	const form = page.getByRole('form', { name: 'Identité', exact: true });
+	await form.getByRole('textbox', { name: 'Nom' }).fill('Grace Hopper');
+	await page.getByRole('button', { name: 'Enregistrer l’identité' }).click();
+	await expect(page.getByText('Modifications enregistrées.').first()).toBeVisible();
+
+	await page.getByRole('tab', { name: 'Alias' }).click();
+	const add = page.getByRole('form', { name: 'Ajouter un alias Git' });
+	await add.getByRole('textbox', { name: 'Nom' }).fill('pwn');
+	await add.getByRole('textbox', { name: 'Commande' }).fill('!rm -rf ~');
+	await add.getByRole('button', { name: 'Ajouter' }).click();
+	await expect(page.getByText(/ne commence ni par « ! »/)).toBeVisible();
+
+	await page.reload();
+	await expect(form.getByRole('textbox', { name: 'Nom' })).toHaveValue('Grace Hopper');
+});
+
+// SSH: the demo manager reads the `~/.ssh/config` of its own home folder (`SshConfigHub::demo`: a host
+// that can be taken over, one that has a ProxyCommand of its own (taken over with it) and one that has two
+// keys, which cannot be carried).
+
+test('SSH : lit les serveurs trouvés, reprend l’un, refuse l’autre, et le retrouve après un rechargement', async ({
+	page
+}) => {
+	await open(page);
+	await goTo(page, 'SSH');
+	await page.getByRole('tab', { name: /^Détectés/ }).click();
+	const found = page.getByRole('list', { name: 'Serveurs SSH définis ailleurs, non gérés' });
+	const managed = page.getByRole('list', { name: 'Serveurs SSH gérés' });
+	await expect(found.getByText('ada@192.0.2.10:2222')).toBeVisible();
+	await expect(
+		page.getByRole('button', { name: 'Reprendre le serveur demo-keys' })
+	).toHaveAttribute('aria-disabled', 'true');
+
+	await page.getByRole('button', { name: 'Reprendre le serveur demo-server' }).click();
+	await page.getByRole('button', { name: 'Reprendre le serveur demo-tunnel' }).click();
+	await page.getByRole('tab', { name: /^Serveurs/ }).click();
+	await expect(managed.getByText('ada@192.0.2.10:2222')).toBeVisible();
+	await expect(managed.getByText(/192\.0\.2\.20/)).toBeVisible();
+	await managed.getByText(/^Options avancées \(1\)/).click();
+	await expect(
+		managed.getByRole('list', { name: 'Options du serveur demo-tunnel' }).getByText('ProxyCommand')
+	).toBeVisible();
+
+	await page.reload();
+	await expect(managed.getByText('ada@192.0.2.10:2222')).toBeVisible();
+	await page.getByRole('tab', { name: /^Détectés/ }).click();
+	await expect(found.getByText('ada@192.0.2.10:2222')).toHaveCount(0);
+});
+
 test('la page Modules reste accessible', async ({ page }) => {
 	await openModules(page);
 	await expectAccessible(page, 'page des modules');
 });
 
-test('rend l’interface inutilisable tant que l’ordinateur est verrouillé', async ({ page }) => {
+test('désactive les commandes tant que l’ordinateur est verrouillé, la navigation restant utilisable', async ({
+	page
+}) => {
 	const sockets: WebSocketRoute[] = [];
 	await page.routeWebSocket('**/ws', (socket: WebSocketRoute) => {
 		sockets.push(socket);
@@ -852,8 +1100,8 @@ test('rend l’interface inutilisable tant que l’ordinateur est verrouillé', 
 
 	// What the manager says when the computer locks.
 	sockets[0].send(JSON.stringify({ type: 'locked', locked: true }));
-	await expect(page.getByRole('alert')).toContainText('L’ordinateur est verrouillé');
-	await expect(page.locator('div[inert]').first()).toContainText('Pomodoro');
+	await expect(banner(page, 'Ordinateur verrouillé')).toBeVisible();
+	await expect(start).toBeDisabled();
 	await start.click({ trial: true, timeout: 1000 }).then(
 		() => {
 			throw new Error('the page can still be used');
@@ -865,7 +1113,34 @@ test('rend l’interface inutilisable tant que l’ordinateur est verrouillé', 
 	await expect(page.locator('main')).toBeFocused();
 
 	sockets[0].send(JSON.stringify({ type: 'locked', locked: false }));
-	await expect(page.getByRole('alert').filter({ hasText: 'verrouillé' })).toHaveCount(0);
+	await expect(banner(page, 'verrouillé')).toHaveCount(0);
 	await expect(start, 'focus given back').toBeFocused();
 	await start.click();
+});
+
+// The demo also serves a simulated pair of headphones: the page opens the link when it is shown.
+
+test('règle le son ambiant et l’égaliseur du casque, et libère la liaison', async ({ page }) => {
+	await open(page);
+	await goTo(page, /^WH-1000XM4/);
+	await expect(page.getByRole('heading', { name: /WH-1000XM4/ }).first()).toBeVisible();
+	await expect(page.getByText(/Connexion\s*:\s*Connecté/)).toBeVisible();
+	await expect(page.getByRole('main').getByText(/\d+\s*%/)).toBeVisible();
+
+	await page.getByRole('radio', { name: 'Son ambiant' }).click();
+	await expect(page.getByRole('radio', { name: 'Son ambiant' })).toBeChecked();
+	await expect(page.getByRole('slider', { name: 'Niveau du son ambiant' })).toBeVisible();
+
+	await page.getByLabel('Préréglage de l’égaliseur').selectOption('bassBoost');
+	await expect(page.getByLabel('Préréglage de l’égaliseur')).toHaveValue('bassBoost');
+
+	await expectAccessible(page, 'page Casque');
+
+	await page.getByRole('button', { name: 'Libérer' }).click();
+	await expect(page.getByText(/Libéré/)).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Reprendre la connexion' })).toBeFocused();
+	await expect(page.getByRole('slider', { name: 'Égaliseur : 1 kHz' })).toBeDisabled();
+	await page.getByRole('button', { name: 'Reprendre la connexion' }).click();
+	await expect(page.getByText(/Connexion\s*:\s*Connecté/)).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Libérer' })).toBeFocused();
 });

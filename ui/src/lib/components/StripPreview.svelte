@@ -111,7 +111,7 @@ The palettes and the layout copy those of `crates/manager/src/render/strip.rs`: 
 <button
 	type="button"
 	aria-current={selected ? 'true' : undefined}
-	class="block w-full rounded-2xl p-1 hover:bg-device-key focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-device-ring aria-current:bg-device-key aria-current:ring-2 aria-current:ring-accent"
+	class="block w-full rounded-2xl p-1 hover:bg-device-key focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-device-ring aria-current:bg-device-key aria-current:ring-2 aria-current:ring-device-ring"
 	onclick={onselect}
 >
 	<span class="sr-only">Bande tactile : aperçu avec des valeurs d’exemple, ouvre ses réglages</span>
@@ -130,17 +130,17 @@ The palettes and the layout copy those of `crates/manager/src/render/strip.rs`: 
 		{#if strip.showSeconds}
 			<text x="182" y="54" font-size="22" fill={palette.muted}>42</text>
 		{/if}
-		<text x="20" y="71" font-size="13" letter-spacing="1" fill={palette.muted}
-			>JEU. 12 NOV. · SEM. 46</text
-		>
+		<text x="20" y="71" font-size="13" letter-spacing="1" fill={palette.muted}>
+			JEU. 12 NOV. · SEM. 46
+		</text>
 		<rect x="224" y="12" width="1" height="58" fill={palette.line} />
 
 		<!-- Mesures du système -->
 		{#each MEASURES as measure, row (measure.label)}
 			{@const color = palette[measure.color]}
-			<text x="240" y={baseline(row)} font-size="12" letter-spacing="1" fill={palette.muted}
-				>{measure.label}</text
-			>
+			<text x="240" y={baseline(row)} font-size="12" letter-spacing="1" fill={palette.muted}>
+				{measure.label}
+			</text>
 			{#if strip.showHistory}
 				{@const [endX, endY] = endPoint(measure.history, row)}
 				<polyline
@@ -191,8 +191,9 @@ The palettes and the layout copy those of `crates/manager/src/render/strip.rs`: 
 			fill={palette.volume}
 		/>
 		<text x="546" y="40" font-size="11" fill={palette.muted}>♪</text>
-		<text x="782" y="40" font-size="11" text-anchor="end" fill={palette.muted}>{SAMPLE_VOLUME}</text
-		>
+		<text x="782" y="40" font-size="11" text-anchor="end" fill={palette.muted}>
+			{SAMPLE_VOLUME}
+		</text>
 		<circle cx="550.5" cy="56" r="4.5" fill={palette.working} />
 		<text x="562" y="60" font-size="12" fill={palette.muted}>Focus 2/4</text>
 		<text x="782" y="63" font-size="26" text-anchor="end" fill={palette.ink}>18:24</text>
@@ -223,9 +224,9 @@ The palettes and the layout copy those of `crates/manager/src/render/strip.rs`: 
 					<path d="M20 12a8 8 0 1 1-2.5-5.8" />
 					<path d="M20 4v5h-5" />
 				</g>
-				<text x={hintX(index) + 16} y="96" font-size="13" fill={palette.muted}
-					>{shortened(dial.rotate)}</text
-				>
+				<text x={hintX(index) + 16} y="96" font-size="13" fill={palette.muted}>
+					{shortened(dial.rotate)}
+				</text>
 			{/if}
 			{#if dial.press}
 				<g
@@ -236,9 +237,9 @@ The palettes and the layout copy those of `crates/manager/src/render/strip.rs`: 
 					<circle cx="12" cy="12" r="9" fill="none" />
 					<circle cx="12" cy="12" r="3.2" fill={palette.muted} />
 				</g>
-				<text x={pressX(index, dial.rotate) + 16} y="96" font-size="13" fill={palette.muted}
-					>{shortened(dial.press)}</text
-				>
+				<text x={pressX(index, dial.rotate) + 16} y="96" font-size="13" fill={palette.muted}>
+					{shortened(dial.press)}
+				</text>
 			{/if}
 		{/each}
 	</svg>
