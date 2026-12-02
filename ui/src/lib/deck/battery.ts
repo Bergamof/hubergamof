@@ -13,3 +13,15 @@ export const LOW_BATTERY_PERCENT = 20;
 export function isLow(battery: BatteryReading): boolean {
 	return !battery.charging && battery.percent <= LOW_BATTERY_PERCENT;
 }
+
+/** Bars drawn in the battery icon, from empty (0) to full. */
+export const BATTERY_BARS = 4;
+
+/** Upper charge (in percent) of each level below full: 0, 1, 2 then 3 bars; above the last, all four. */
+const BAR_LIMITS = [10, 30, 55, 80] as const;
+
+/** How many bars the icon shows: a step is easier to read at a glance than the exact percent. */
+export function batteryBars(percent: number): number {
+	const bars = BAR_LIMITS.findIndex((limit) => percent <= limit);
+	return bars === -1 ? BATTERY_BARS : bars;
+}

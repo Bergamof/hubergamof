@@ -12,6 +12,20 @@ describe('BatteryBadge', () => {
 		expect(container.querySelector('svg')).not.toBeNull();
 	});
 
+	it('draws more bars as the charge rises', async () => {
+		const bars = async (percent: number) => {
+			const { container, unmount } = await render(BatteryBadge, {
+				battery: { percent, charging: false }
+			});
+			const path = container.querySelector('svg path')?.getAttribute('d') ?? '';
+			unmount();
+			return path.split('M').length - 3;
+		};
+		expect([await bars(5), await bars(25), await bars(50), await bars(75), await bars(95)]).toEqual(
+			[0, 1, 2, 3, 4]
+		);
+	});
+
 	it('says a low battery in words for the screen reader, and on the screen when labelled', async () => {
 		const quiet = await render(BatteryBadge, { battery: { percent: 14, charging: false } });
 		await expect.element(page.getByText(', faible')).toBeInTheDocument();
