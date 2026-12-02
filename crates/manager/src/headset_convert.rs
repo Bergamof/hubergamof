@@ -96,9 +96,16 @@ pub(crate) fn apply_event(state: &mut HeadsetState, event: &Event) {
             focus_on_voice,
             level,
         }) => {
+            let mode = ambient_mode(*mode);
+            // Outside the ambient mode the headphones report a level of their own (1), not the one
+            // chosen: keep the last known so that coming back to the ambient mode restores it.
+            let level = match state.ambient {
+                Some(previous) if mode != AmbientMode::Ambient => previous.level,
+                _ => *level,
+            };
             state.ambient = Some(AmbientSound {
-                mode: ambient_mode(*mode),
-                level: *level,
+                mode,
+                level,
                 focus_on_voice: *focus_on_voice,
             });
             state.wind_reduction = *wind_capable;
@@ -243,6 +250,38 @@ mod tests {
             state.equalizer.map(|e| e.preset),
             Some(EqualizerPreset::Speech)
         );
+    }
+
+    fn ambient_event(mode: WireMode, level: u8) -> Event {
+        Event::Ambient(AmbientState {
+            mode,
+            wind_capable: false,
+            focus_on_voice: false,
+            level,
+        })
+    }
+
+    fn level_of(state: &HeadsetState) -> Option<u8> {
+        state.ambient.map(|ambient| ambient.level)
+    }
+
+    #[test]
+    fn the_ambient_level_survives_the_other_modes() {
+        let mut state = HeadsetState::unknown(HeadsetLink::Connected);
+        apply_event(&mut state, &ambient_event(WireMode::Ambient, 12));
+        for other in [WireMode::NoiseCancelling, WireMode::Off] {
+            apply_event(&mut state, &ambient_event(other, 1));
+            assert_eq!(level_of(&state), Some(12));
+        }
+        apply_event(&mut state, &ambient_event(WireMode::Ambient, 1));
+        assert_eq!(level_of(&state), Some(1));
+    }
+
+    #[test]
+    fn the_first_report_outside_the_ambient_mode_is_kept_as_it_is() {
+        let mut state = HeadsetState::unknown(HeadsetLink::Connected);
+        apply_event(&mut state, &ambient_event(WireMode::NoiseCancelling, 1));
+        assert_eq!(level_of(&state), Some(1));
     }
 
     #[test]
