@@ -230,6 +230,80 @@ mod tests {
     }
 
     #[test]
+    fn the_headphones_module_a_deck_placed_is_the_devices_module() {
+        let stored = serde_json::to_string(&upgraded())
+            .unwrap()
+            .replace(r#""kind":"audio""#, r#""kind":"headphones""#);
+        assert!(stored.contains(r#""kind":"headphones""#));
+        let config = parse_config(stored.as_bytes()).unwrap();
+        assert!(
+            config
+                .modules
+                .iter()
+                .any(|module| module.kind == "devices".into())
+        );
+        assert!(
+            config
+                .modules
+                .iter()
+                .all(|module| module.kind != "headphones".into())
+        );
+    }
+
+    /// What a document holding `value` stored before the rename says, read
+    /// again: the headphones kind comes back as the devices kind, and what is
+    /// written afterwards no longer has the old name.
+    fn read_as_stored_before<T>(value: &T) -> T
+    where
+        T: serde::Serialize + serde::de::DeserializeOwned,
+    {
+        let stored = serde_json::to_string(value)
+            .unwrap()
+            .replace(r#""devices""#, r#""headphones""#);
+        assert!(stored.contains(r#""headphones""#));
+        let read: T = serde_json::from_str(&stored).unwrap();
+        assert!(
+            !serde_json::to_string(&read)
+                .unwrap()
+                .contains(r#""headphones""#)
+        );
+        read
+    }
+
+    #[test]
+    fn the_menu_the_buttons_and_the_application_keep_the_headphones_they_placed() {
+        use hubergamof_protocol::{
+            AppModulesConfig, ButtonAction, ModuleInstance, RadialEntryConfig, RadialPrimary,
+        };
+
+        let entry = RadialEntryConfig {
+            module: "devices".into(),
+            enabled: true,
+            primary: RadialPrimary::Close,
+        };
+        assert_eq!(read_as_stored_before(&entry), entry);
+
+        let action = ButtonAction::Module {
+            module: "devices".into(),
+            action: "next-mode".into(),
+        };
+        assert_eq!(read_as_stored_before(&action), action);
+
+        let mut modules = AppModulesConfig::empty();
+        modules.modules.push(ModuleInstance {
+            id: "app-headphones".into(),
+            kind: "devices".into(),
+            label: None,
+            image: None,
+            settings: json!({}),
+        });
+        let read = read_as_stored_before(&modules);
+        assert_eq!(read, modules);
+        // The id the instance was stored under stays, only its kind moves.
+        assert_eq!(read.modules[0].id, "app-headphones".into());
+    }
+
+    #[test]
     fn an_unknown_dial_instance_becomes_nothing() {
         let first = FIRST_CONFIG.replace(r#""dials": ["volume""#, r#""dials": ["ghost""#);
         let config = parse_config(first.as_bytes()).unwrap();

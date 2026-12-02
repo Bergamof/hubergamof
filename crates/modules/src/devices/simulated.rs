@@ -4,14 +4,18 @@ use std::sync::{Mutex, PoisonError};
 
 use tokio::sync::watch;
 
-use super::backend::{Ambient, Headset, HeadsetControl, HeadsetFault, Link, Mode};
+use super::backend::{
+    Ambient, Battery, Equalizer, Headset, HeadsetControl, HeadsetFault, Link, Mode, Preset,
+};
 
 /// Headphones that confirm every request at once.
 #[derive(Debug)]
 pub struct SimulatedHeadset {
     state: watch::Sender<Option<Headset>>,
     requests: Mutex<Vec<Ambient>>,
+    presets: Mutex<Vec<Preset>>,
     opened: Mutex<u32>,
+    resumed: Mutex<u32>,
 }
 
 impl SimulatedHeadset {
@@ -25,6 +29,11 @@ impl SimulatedHeadset {
                 level: 10,
                 focus_on_voice: false,
             }),
+            battery: Some(Battery {
+                percent: 64,
+                charging: false,
+            }),
+            equalizer: Some(Equalizer::Preset(Preset::Off)),
         }))
     }
 
@@ -34,7 +43,9 @@ impl SimulatedHeadset {
         Self {
             state: watch::channel(state.into()).0,
             requests: Mutex::default(),
+            presets: Mutex::default(),
             opened: Mutex::default(),
+            resumed: Mutex::default(),
         }
     }
 
@@ -50,6 +61,21 @@ impl SimulatedHeadset {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// The equalizer presets asked for, in order.
+    #[must_use]
+    pub fn presets(&self) -> Vec<Preset> {
+        self.presets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// How many times the link was asked to open again.
+    #[must_use]
+    pub fn resumed(&self) -> u32 {
+        *self.resumed.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// How many times the link was asked to open.
@@ -83,6 +109,31 @@ impl HeadsetControl for SimulatedHeadset {
             }
         });
         Ok(())
+    }
+
+    fn set_equalizer(&self, preset: Preset) -> Result<(), HeadsetFault> {
+        let linked = self
+            .state
+            .borrow()
+            .as_ref()
+            .is_some_and(|headset| headset.link == Link::Connected);
+        if !linked {
+            return Err(HeadsetFault::NotLinked);
+        }
+        self.presets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(preset);
+        self.state.send_modify(|state| {
+            if let Some(headset) = state {
+                headset.equalizer = Some(Equalizer::Preset(preset));
+            }
+        });
+        Ok(())
+    }
+
+    fn resume(&self) {
+        *self.resumed.lock().unwrap_or_else(PoisonError::into_inner) += 1;
     }
 
     fn open(&self) {

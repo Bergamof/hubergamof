@@ -1,19 +1,26 @@
-//! Headphones module: the ambient sound of Sony headphones on a key (press:
-//! next mode), on a dial (turn: ambient level, press: next mode) and in the
-//! radial menu (one petal action per mode).
+//! Devices module: a key that lists the devices the application manages (mice,
+//! headphones), each with its battery as a badge. Pressing a device does
+//! nothing unless it has something to offer: a mouse that vibrates opens the
+//! list of its haptic waveforms, played when pressed; the headphones open
+//! their settings (noise cancelling and ambient sound, equalizer presets).
+//! The ambient sound also stays on a dial (turn: ambient level, press: next
+//! mode) and in the radial menu (one petal action per mode).
 //!
-//! The headphones are reached through a [`HeadsetControl`]: the manager's hub
-//! of the headphones, or a simulation ([`SimulatedHeadset`]). The module asks
-//! and the headphones confirm: what is shown is what they said, but a request
-//! is remembered until they answer so that a dial turned fast adds up.
-//! Headphones serve one settings client at a time, so the module opens the
-//! link only when nobody opened it yet; closed on purpose or cut, it stays
-//! closed until the person resumes it on the Headphones page. Until the link
-//! is open the key shows the name of the module, the petal nothing, and a
-//! press shows ⚠.
+//! The headphones are reached through a [`HeadsetControl`] and the mice
+//! through a [`MouseDirectory`]: the manager's hubs, or simulations. The
+//! module asks and the headphones confirm: what is shown is what they said,
+//! but a request is remembered until they answer so that a dial turned fast
+//! adds up. Headphones serve one settings client at a time: the module opens
+//! the link when the person presses them, or on an ambient request when nobody
+//! opened it yet; closed on purpose or cut, it stays closed until the person
+//! asks again (pressing the headphones, or the Headphones page). Until the link
+//! is open the petal shows nothing and a change shows ⚠.
 
 mod backend;
+mod battery;
 mod icons;
+mod mice;
+mod pages;
 mod simulated;
 
 use std::sync::Arc;
@@ -21,26 +28,31 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use hubergamof_module_api::{
     Command, DialFunctionDescriptor, DialFunctionId, DialHint, HapticEventDescriptor,
-    HapticWaveform, ImageData, KeyContent, Module, ModuleCapabilities, ModuleContext,
-    ModuleDescriptor, ModuleError, ModuleEvent, ModuleFactory, ModuleLifetime,
+    HapticWaveform, ImageData, ItemId, KeyContent, Module, ModuleCapabilities, ModuleContext,
+    ModuleDescriptor, ModuleError, ModuleEvent, ModuleFactory, ModuleLifetime, PageContent, PageId,
     RadialActionDescriptor, RadialGlyph, RadialItem, RadialItemState,
 };
 use serde_json::Value;
 
 pub use backend::{
-    Ambient, Headset, HeadsetControl, HeadsetFault, Link, MAX_LEVEL, Mode, NoHeadset,
+    Ambient, Battery, Equalizer, Headset, HeadsetControl, HeadsetFault, Link, MAX_LEVEL, Mode,
+    NoHeadset, Preset,
 };
+pub use battery::{
+    FONT_SIZE as BATTERY_FONT_SIZE, badge as battery_badge, text_room as battery_text_room,
+};
+pub use mice::{Mouse, MouseDirectory, MouseFault, NoMice, SimulatedMice};
 pub use simulated::SimulatedHeadset;
 
 use crate::background::forward_states;
 
-/// Kind of the headphones module.
-pub const HEADPHONES_KIND: &str = "headphones";
+/// Kind of the devices module.
+pub const DEVICES_KIND: &str = "devices";
 
 /// Dial function: turning changes the ambient level, pressing the mode.
 pub const AMBIENT_FUNCTION: &str = "ambient";
 
-const MODULE_LABEL: &str = "Casque";
+const MODULE_LABEL: &str = "Périphériques";
 const ROTATE_HINT: &str = "Niveau ambiant";
 const PRESS_HINT: &str = "Mode suivant";
 
@@ -104,27 +116,29 @@ impl Outcome {
     }
 }
 
-/// Creates [`Headphones`] instances, all following the same headphones.
+/// Creates [`Devices`] instances, all following the same devices.
 #[derive(Debug, Clone)]
-pub struct HeadphonesFactory {
+pub struct DevicesFactory {
     control: Arc<dyn HeadsetControl>,
+    mice: Arc<dyn MouseDirectory>,
 }
 
-impl HeadphonesFactory {
-    /// Factory driving `control`.
+impl DevicesFactory {
+    /// Factory following the headphones of `control` and the `mice`.
     #[must_use]
-    pub fn new(control: Arc<dyn HeadsetControl>) -> Self {
-        Self { control }
+    pub fn new(control: Arc<dyn HeadsetControl>, mice: Arc<dyn MouseDirectory>) -> Self {
+        Self { control, mice }
     }
 }
 
 fn descriptor() -> ModuleDescriptor {
     ModuleDescriptor {
-        kind: HEADPHONES_KIND.into(),
+        kind: DEVICES_KIND.into(),
         name: MODULE_LABEL.into(),
-        description: "Son ambiant du casque Sony : la touche passe au mode suivant, la \
-                      molette règle le niveau ambiant. Ouvrez la page Casque pour \
-                      connecter le casque."
+        description: "Liste les souris et le casque gérés par l'application, avec leur \
+                      batterie : une souris à retour haptique permet d'essayer ses \
+                      vibrations, le casque ouvre ses réglages (réduction de bruit, son \
+                      ambiant, égaliseur). La molette règle le niveau ambiant."
             .into(),
         capabilities: ModuleCapabilities {
             key: true,
@@ -139,7 +153,7 @@ fn descriptor() -> ModuleDescriptor {
     }
 }
 
-impl ModuleFactory for HeadphonesFactory {
+impl ModuleFactory for DevicesFactory {
     /// One instance for the whole application.
     fn lifetime(&self) -> ModuleLifetime {
         ModuleLifetime::Application
@@ -184,7 +198,7 @@ impl ModuleFactory for HeadphonesFactory {
     }
 
     fn icon(&self) -> Option<ImageData> {
-        Some(icons::HEADPHONES.clone())
+        Some(icons::DEVICES.clone())
     }
 
     fn create(&self, ctx: ModuleContext, settings: &Value) -> Result<Box<dyn Module>, ModuleError> {
@@ -194,32 +208,45 @@ impl ModuleFactory for HeadphonesFactory {
         ctx.tasks().spawn(forward_states(
             states,
             ctx.events().clone(),
-            HeadsetEvent::State,
+            DeviceEvent::Headset,
         ));
-        Ok(Box::new(Headphones {
+        let mice = self.mice.watch();
+        let known = mice.borrow().clone();
+        ctx.tasks().spawn(forward_states(
+            mice,
+            ctx.events().clone(),
+            DeviceEvent::Mice,
+        ));
+        Ok(Box::new(Devices {
             control: Arc::clone(&self.control),
+            directory: Arc::clone(&self.mice),
             headset,
+            mice: known,
             asked: None,
         }))
     }
 }
 
-/// What the headphones told the instance.
+/// What the devices told the instance.
 #[derive(Debug)]
-enum HeadsetEvent {
-    State(Option<Headset>),
+enum DeviceEvent {
+    Headset(Option<Headset>),
+    Mice(Vec<Mouse>),
 }
 
-/// One instance: what the headphones said, and what was asked of them since.
-pub struct Headphones {
+/// One instance: what the devices said, and what was asked of the headphones
+/// since.
+pub struct Devices {
     control: Arc<dyn HeadsetControl>,
+    directory: Arc<dyn MouseDirectory>,
     headset: Option<Headset>,
+    mice: Vec<Mouse>,
     /// The last ambient sound asked for, until the headphones say something:
     /// the next change starts from it, not from a state they did not reach yet.
     asked: Option<Ambient>,
 }
 
-impl Headphones {
+impl Devices {
     /// The ambient sound to start a change from: known only while the link is
     /// open, since otherwise what the headphones last said may be out of date.
     fn ambient(&self) -> Option<Ambient> {
@@ -266,21 +293,108 @@ impl Headphones {
         })
     }
 
-    fn label(&self) -> String {
-        self.ambient()
-            .map_or(MODULE_LABEL, |ambient| mode_label(ambient.mode))
-            .to_owned()
+    /// Opens the link of the headphones the person pressed, whatever stopped
+    /// it before: asking for them is an explicit act.
+    fn connect_headset(&self) {
+        match self.headset.as_ref().map(|headset| headset.link) {
+            Some(Link::Idle) => self.control.open(),
+            Some(Link::Released | Link::Cut) => self.control.resume(),
+            Some(Link::Connecting | Link::Connected) | None => {}
+        }
+    }
+
+    /// Asks for an equalizer preset: failed when the link is not open.
+    fn request_preset(&mut self, preset: Preset) -> Outcome {
+        let current = self
+            .headset
+            .as_ref()
+            .filter(|headset| headset.link == Link::Connected)
+            .map(|headset| headset.equalizer);
+        match current {
+            None => {
+                self.control.open();
+                return Outcome::Failed;
+            }
+            Some(Some(Equalizer::Preset(now))) if now == preset => return Outcome::Unchanged,
+            Some(_) => {}
+        }
+        match self.control.set_equalizer(preset) {
+            Ok(()) => Outcome::Asked,
+            Err(HeadsetFault::NotLinked) => {
+                self.control.open();
+                Outcome::Failed
+            }
+            Err(HeadsetFault::Refused) => Outcome::Failed,
+        }
+    }
+
+    /// Turns the voice mode of the ambient sound on or off.
+    fn toggle_voice(&mut self) -> Outcome {
+        self.request(|ambient| Ambient {
+            focus_on_voice: !ambient.focus_on_voice,
+            ..ambient
+        })
+    }
+
+    /// Moves the ambient level by `ticks`, within the levels the headphones
+    /// take; `mode` is what the sound becomes.
+    fn move_level(&mut self, ticks: i32) -> Outcome {
+        if ticks == 0 {
+            return Outcome::Unchanged;
+        }
+        self.request(|ambient| {
+            let level = i32::from(ambient.level)
+                .saturating_add(ticks)
+                .clamp(0, i32::from(MAX_LEVEL));
+            Ambient {
+                // Turning is about the outside sound: it makes it heard.
+                mode: Mode::Ambient,
+                level: u8::try_from(level).unwrap_or(MAX_LEVEL),
+                ..ambient
+            }
+        })
     }
 }
 
 #[async_trait]
-impl Module for Headphones {
+impl Module for Devices {
     fn key(&self) -> KeyContent {
-        KeyContent::with_icon(&icons::HEADPHONES, self.label())
+        KeyContent::with_icon(&icons::DEVICES, MODULE_LABEL)
     }
 
     async fn on_key_press(&mut self) -> Vec<Command> {
-        self.cycle_mode().commands()
+        vec![Command::OpenPage(pages::DEVICES.into())]
+    }
+
+    fn page_ids(&self) -> Vec<PageId> {
+        self.page_ids_now()
+    }
+
+    fn page(&self, page: &PageId) -> Option<PageContent> {
+        self.page_content(page)
+    }
+
+    async fn on_item_press(&mut self, page: &PageId, item: &ItemId) -> Vec<Command> {
+        self.press_item(page, item)
+    }
+
+    async fn on_context_rotate(
+        &mut self,
+        page: &PageId,
+        ticks: i32,
+        _visible: &[ItemId],
+    ) -> Vec<Command> {
+        if page.0 != pages::ANC || !self.in_ambient_mode() {
+            return Vec::new();
+        }
+        self.move_level(ticks).commands()
+    }
+
+    async fn on_context_press(&mut self, page: &PageId) -> Vec<Command> {
+        if page.0 != pages::ANC || !self.in_ambient_mode() {
+            return Vec::new();
+        }
+        self.toggle_voice().commands()
     }
 
     async fn on_radial_action(&mut self, action: &str) -> Vec<Command> {
@@ -339,21 +453,7 @@ impl Module for Headphones {
         if function.0 != AMBIENT_FUNCTION {
             return Vec::new();
         }
-        if ticks == 0 {
-            return Vec::new();
-        }
-        let outcome = self.request(|ambient| {
-            let level = i32::from(ambient.level)
-                .saturating_add(ticks)
-                .clamp(0, i32::from(MAX_LEVEL));
-            Ambient {
-                // Turning is about the outside sound: it makes it heard.
-                mode: Mode::Ambient,
-                level: u8::try_from(level).unwrap_or(MAX_LEVEL),
-                ..ambient
-            }
-        });
-        outcome.commands()
+        self.move_level(ticks).commands()
     }
 
     async fn on_dial_press(&mut self, function: &DialFunctionId) -> Vec<Command> {
@@ -371,11 +471,15 @@ impl Module for Headphones {
     }
 
     async fn on_event(&mut self, event: ModuleEvent) -> Vec<Command> {
-        match event.downcast::<HeadsetEvent>() {
+        match event.downcast::<DeviceEvent>() {
             Ok(event) => {
-                let HeadsetEvent::State(headset) = *event;
-                self.headset = headset;
-                self.asked = None;
+                match *event {
+                    DeviceEvent::Headset(headset) => {
+                        self.headset = headset;
+                        self.asked = None;
+                    }
+                    DeviceEvent::Mice(mice) => self.mice = mice,
+                }
                 Vec::new()
             }
             Err(_) => Vec::new(),
