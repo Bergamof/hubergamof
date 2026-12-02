@@ -98,6 +98,8 @@ pub(super) struct Probe {
     /// Calls of the contextual dial handlers of list instances, in order:
     /// `rotate <page> <ticks>`, `press <page>`, `long <page>`.
     pub(super) context_calls: Arc<Mutex<Vec<String>>>,
+    /// Items shown on the keys at each rotation of the contextual dial.
+    pub(super) context_visible: Arc<Mutex<Vec<Vec<String>>>>,
     /// Notifications whose press reached a fragile instance, in order.
     pub(super) notification_presses: Arc<Mutex<Vec<NotificationId>>>,
     /// Index of the item of the list pages that holds the cursor.
@@ -291,7 +293,14 @@ impl Module for List {
         })
     }
 
-    async fn on_context_rotate(&mut self, page: &PageId, ticks: i32) -> Vec<Command> {
+    async fn on_context_rotate(
+        &mut self,
+        page: &PageId,
+        ticks: i32,
+        visible: &[ItemId],
+    ) -> Vec<Command> {
+        let shown = visible.iter().map(|item| item.0.clone()).collect();
+        self.probe.context_visible.lock().unwrap().push(shown);
         self.record_context(format!("rotate {page} {ticks}"))
     }
 

@@ -228,9 +228,16 @@ pub trait Module: Send {
     /// Handles a rotation, by `ticks` steps (positive clockwise), of the
     /// contextual dial while the page `page` of this instance is displayed.
     /// Called only when [`PageContent::context_dial`] of that page, as it was
-    /// displayed, declares what the rotation does.
-    async fn on_context_rotate(&mut self, page: &PageId, ticks: i32) -> Vec<Command> {
-        let _ = (page, ticks);
+    /// displayed, declares what the rotation does. `visible` lists the items
+    /// of the page shown on the keys at that moment, in key order: a module
+    /// whose cursor is off the keys starts again from what the user sees.
+    async fn on_context_rotate(
+        &mut self,
+        page: &PageId,
+        ticks: i32,
+        visible: &[ItemId],
+    ) -> Vec<Command> {
+        let _ = (page, ticks, visible);
         Vec::new()
     }
 

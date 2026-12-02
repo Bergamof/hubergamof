@@ -772,7 +772,7 @@ async fn in_ambient_mode_a_key_shows_the_level_and_the_dial_sets_it() {
     );
 
     assert_eq!(
-        pages.module.on_context_rotate(&page("anc"), 3).await,
+        pages.module.on_context_rotate(&page("anc"), 3, &[]).await,
         Vec::new()
     );
     pages.settle().await;
@@ -813,7 +813,7 @@ async fn pressing_the_level_key_or_the_dial_toggles_the_voice_mode() {
 async fn the_contextual_dial_does_nothing_outside_the_ambient_mode_or_the_anc_page() {
     let mut pages = Pages::demo().await;
     assert_eq!(
-        pages.module.on_context_rotate(&page("anc"), 2).await,
+        pages.module.on_context_rotate(&page("anc"), 2, &[]).await,
         Vec::new()
     );
     assert_eq!(
@@ -823,7 +823,10 @@ async fn the_contextual_dial_does_nothing_outside_the_ambient_mode_or_the_anc_pa
     pages.press("anc", "mode:ambient").await;
     pages.settle().await;
     let asked = pages.headset.requests().len();
-    pages.module.on_context_rotate(&page("headset"), 2).await;
+    pages
+        .module
+        .on_context_rotate(&page("headset"), 2, &[])
+        .await;
     pages.module.on_context_press(&page("devices")).await;
     assert_eq!(pages.headset.requests().len(), asked);
 }

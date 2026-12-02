@@ -1,12 +1,12 @@
 <!--
 @component
-The battery of a device: the icon and the charge, warm and bold when low, with a bolt when charging. The
+The battery of a device: the icon (its bars follow the charge) and the charge, warm and bold when low, with a bolt when charging. The
 state is also said in words (for the screen reader always, on the screen with `labelled`): colour alone
 never tells it. A battery not read yet shows `unknown` when it is given, else nothing.
 -->
 <script lang="ts">
-	import { isLow, type BatteryReading } from '#lib/deck/battery.js';
-	import Icon from './Icon.svelte';
+	import { batteryBars, isLow, type BatteryReading } from '#lib/deck/battery.js';
+	import Icon, { type IconName } from './Icon.svelte';
 
 	interface Props {
 		battery: BatteryReading | undefined;
@@ -20,6 +20,14 @@ never tells it. A battery not read yet shows `unknown` when it is given, else no
 	let { battery, unknown, labelled = false, class: className }: Props = $props();
 
 	const low = $derived(battery !== undefined && isLow(battery));
+	const ICONS: readonly IconName[] = [
+		'batteryEmpty',
+		'batteryLow',
+		'batteryMid',
+		'batteryHigh',
+		'batteryFull'
+	];
+	const icon = $derived(ICONS[battery ? batteryBars(battery.percent) : 0]);
 	const state = $derived(battery?.charging ? 'en charge' : low ? 'faible' : '');
 </script>
 
@@ -31,7 +39,7 @@ never tells it. A battery not read yet shows `unknown` when it is given, else no
 			className
 		]}
 	>
-		<Icon name="battery" class="size-3.5" />
+		<Icon name={icon} class="size-3.5" />
 		{#if battery.charging}<Icon name="bolt" class="-ml-0.5 size-3" />{/if}
 		<span class={labelled ? '' : 'sr-only'}>Batterie&nbsp;</span>
 		<span>{battery.percent}&nbsp;%</span>

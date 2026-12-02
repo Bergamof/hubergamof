@@ -77,7 +77,9 @@ impl<C: Channel> Session<C> {
     }
 
     /// Sends a change; the headphones confirm it with a notification that
-    /// [`Session::poll`] returns.
+    /// [`Session::poll`] returns. An equalizer change is followed by a read of
+    /// the equalizer: the notification alone left the interface on the old
+    /// levels whenever the headphones did not send one it could read.
     ///
     /// # Errors
     /// [`SessionError`] for a change the headphones would refuse (nothing is
@@ -91,6 +93,9 @@ impl<C: Channel> Session<C> {
             Command::SetEqualizer(setting) => setting.payload()?,
         };
         self.link.send(DATA_TYPE_MDR, &payload)?;
+        if matches!(command, Command::SetEqualizer(_)) {
+            self.link.send(DATA_TYPE_MDR, &Query::Equalizer.payload())?;
+        }
         Ok(())
     }
 
@@ -225,7 +230,22 @@ mod tests {
                 EqualizerPreset::BassBoost,
             )))
             .unwrap();
-        assert_eq!(headset.received(), [vec![0x58, 0x01, 0x16, 0x00]]);
+        assert_eq!(headset.received()[0], vec![0x58, 0x01, 0x16, 0x00]);
+    }
+
+    #[test]
+    fn an_equalizer_change_is_followed_by_a_read_of_the_equalizer() {
+        let headset = FakeHeadset::new();
+        let mut session = session(&headset);
+        session
+            .apply(&Command::SetEqualizer(EqualizerSetting::Preset(
+                EqualizerPreset::BassBoost,
+            )))
+            .unwrap();
+        assert_eq!(
+            headset.received(),
+            [vec![0x58, 0x01, 0x16, 0x00], Query::Equalizer.payload()]
+        );
     }
 
     #[test]

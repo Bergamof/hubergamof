@@ -378,7 +378,12 @@ impl Module for Devices {
         self.press_item(page, item)
     }
 
-    async fn on_context_rotate(&mut self, page: &PageId, ticks: i32) -> Vec<Command> {
+    async fn on_context_rotate(
+        &mut self,
+        page: &PageId,
+        ticks: i32,
+        _visible: &[ItemId],
+    ) -> Vec<Command> {
         if page.0 != pages::ANC || !self.in_ambient_mode() {
             return Vec::new();
         }

@@ -7,9 +7,14 @@ et le projet respecte le [versionnement sémantique](https://semver.org/lang/fr/
 
 ## [Non publié]
 
+### Corrigé
+
+- Docker : sur la page d'un projet, la molette contextuelle ne reprend plus depuis un conteneur sélectionné puis sorti de l'écran par le défilement ; sans sélection visible, le premier cran choisit le premier (sens horaire) ou le dernier (sens inverse) conteneur affiché (#172).
+
 ### Ajouté
 
 - Module « Périphériques » (remplace « Casque », issue #173) : la touche liste les souris et le casque connectés avec leur batterie dessinée sur l'icône (pourcentage, jauge colorée, éclair en charge) ; une souris à retour haptique ouvre la liste de ses vibrations (l'icône est l'onde, un appui la joue), le casque ouvre ses réglages : réduction de bruit (modes, niveau du son ambiant à la molette contextuelle, mode Voix) et préréglages de l'égaliseur (rien de sélectionné en mode manuel). Une touche « Casque » déjà placée devient « Périphériques » toute seule (decks, menu circulaire, boutons de souris, sauvegardes).
+- Batterie : l'icône suit le niveau mesuré (0 à 4 barres, paliers à 10, 30, 55 et 80 %) sur la souris, le casque, l'accueil, la liste des appareils et le menu latéral ; le pourcentage et les mots « faible » / « en charge » restent écrits, la couleur ne porte pas seule l'état.
 - Casque Sony WH-1000XM4, étape 0 : nouveau crate `hubergamof-headset` (trames MDR et acquittements, charges utiles du son ambiant, de la batterie et de l'égaliseur en lecture, connexion RFCOMM confiée à BlueZ par D-Bus, casque simulé pour les tests) et commande `hubergamof headset-test` (`list`, `info`, `watch`, `ambient`, `probe`) pour relever sur le vrai casque les valeurs que personne n'a documentées. Les relevés sur un vrai XM4 confirment le son ambiant (lecture, réglage, notifications), la batterie et la lecture de l'égaliseur ; `headset-test` gagne `equalizer preset|manual` et dit clairement quand une autre appli a pris le canal. Corrigé : une réponse reçue dans le même paquet que l'acquittement était perdue ; `--data-type` et `--address` se placent avant ou après l'action. Pas encore branché au service ni à l'interface ; relevés et suite : `docs/headset-sony.md`.
 - Casque Sony : le gestionnaire suit les casques connectés (BlueZ, toutes les 5 s) et ouvre la liaison de réglages quand un client sélectionne le casque : son ambiant et égaliseur se règlent par messages WebSocket, et le suivi du bouton du casque, de la batterie et des coupures (par l'appli Sony) arrive en direct. `--no-headsets` coupe tout ; `--demo` sert un casque simulé. 
 - Casque Sony : page « Casque » de l'interface (rubrique affichée quand un casque est connecté ; casque simulé en `--demo`). Elle ouvre la liaison à son affichage, montre la batterie et l'état de la liaison (« Libérer », « Reprendre la connexion » après une coupure ou une libération, jamais de nouvelle tentative seule), règle le son ambiant (mode, niveau, voix) et l'égaliseur (préréglages, basses, cinq bandes) ; les réglages sont inactifs tant que la liaison n'est pas ouverte.
@@ -24,7 +29,9 @@ et le projet respecte le [versionnement sémantique](https://semver.org/lang/fr/
 
 ### Corrigé
 
-- Sécurité : `ws` forcé en ^8.23.0 côté interface (GHSA-37g9-w4hg-h9qr, épuisement mémoire par les pong automatiques, tiré par vitest en mode navigateur) ; `pnpm audit` repasse au vert.
+- Casque Sony : le niveau du son ambiant est conservé quand on change de mode (le casque annonce 1 hors du mode « Son ambiant ») ; il est rétabli au retour en mode ambiant, avec ou sans réduction de bruit.
+- Casque Sony : les niveaux de l'égaliseur affichés ne suivaient plus un réglage (#175) : la session relit désormais l'égaliseur du casque après chaque changement, au lieu de ne compter que sur sa notification.
+- Sécurité : `ws` forcé en ^8.23.0 côté interface (GHSA-37g9-w4hg-h9qr, déni de service par mémoire, tiré par les outils de test).
 - Sécurité : `cross-spawn` forcé en ^7.1.2 côté interface (GHSA-ghv9-86vm-4v8m, injection de commande sous Windows, tiré par eslint).
 - Sécurité : `curve25519-dalek` passe de 5.0.0 à 5.1.0 (RUSTSEC-2026-0620, calcul faux du backend AVX-512, que le binaire n'active pas) ; `cargo deny` repasse au vert.
 - Accueil : la page ne saute plus quand la liste des périphériques arrive (la place des cartes et de la liste de la barre latérale est réservée) ; le score de performance de Lighthouse repasse au-dessus de 0,9.
