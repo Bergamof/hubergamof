@@ -43,6 +43,7 @@ pub mod launcher;
 pub mod machine;
 pub mod module_host;
 pub mod mouse_actions;
+pub mod mouse_control;
 pub mod mouse_engine;
 pub mod mouse_hub;
 pub mod placement;

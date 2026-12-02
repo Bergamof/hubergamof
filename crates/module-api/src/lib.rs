@@ -173,7 +173,7 @@ pub use context::{
 };
 pub use file_entries::{EntryNaming, FileChooser, FileEntry, FileFilter, is_hidden_control};
 pub use haptics::{HapticEventDescriptor, HapticWaveform};
-pub use ids::{DialFunctionId, ItemId, ModuleInstanceId, ModuleKind, PageId};
+pub use ids::{DialFunctionId, ItemId, ModuleInstanceId, ModuleKind, PageId, RENAMED_KINDS};
 pub use images::{ImageFuture, ImageLibrary, MAX_IMAGE_NAME_LENGTH, is_safe_image_name};
 pub use module::{
     HANDLER_BUDGET, Module, ModuleError, ModuleFactory, ModuleLifetime, parse_settings,

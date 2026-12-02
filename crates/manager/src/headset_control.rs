@@ -5,8 +5,13 @@
 
 use std::sync::Arc;
 
-use hubergamof_modules::headphones::{Ambient, Headset, HeadsetControl, HeadsetFault, Link, Mode};
-use hubergamof_protocol::{AmbientMode, AmbientSound, HeadsetLink, HeadsetState};
+use hubergamof_modules::devices::{
+    Ambient, Battery, Equalizer, Headset, HeadsetControl, HeadsetFault, Link, Mode, Preset,
+};
+use hubergamof_protocol::{
+    AmbientMode, AmbientSound, EqualizerChange, EqualizerPreset, HeadsetBattery, HeadsetLink,
+    HeadsetState,
+};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -40,8 +45,54 @@ fn link(link: HeadsetLink) -> Link {
     }
 }
 
+fn battery(battery: HeadsetBattery) -> Battery {
+    Battery {
+        percent: battery.percent,
+        charging: battery.charging,
+    }
+}
+
+/// The preset the module shows as chosen; the bands set by hand and the
+/// presets this version does not know choose none.
+fn equalizer(preset: EqualizerPreset) -> Equalizer {
+    match preset {
+        EqualizerPreset::Off => Equalizer::Preset(Preset::Off),
+        EqualizerPreset::Bright => Equalizer::Preset(Preset::Bright),
+        EqualizerPreset::Excited => Equalizer::Preset(Preset::Excited),
+        EqualizerPreset::Mellow => Equalizer::Preset(Preset::Mellow),
+        EqualizerPreset::Relaxed => Equalizer::Preset(Preset::Relaxed),
+        EqualizerPreset::Vocal => Equalizer::Preset(Preset::Vocal),
+        EqualizerPreset::TrebleBoost => Equalizer::Preset(Preset::TrebleBoost),
+        EqualizerPreset::BassBoost => Equalizer::Preset(Preset::BassBoost),
+        EqualizerPreset::Speech => Equalizer::Preset(Preset::Speech),
+        EqualizerPreset::Custom1 => Equalizer::Preset(Preset::Custom1),
+        EqualizerPreset::Custom2 => Equalizer::Preset(Preset::Custom2),
+        EqualizerPreset::Manual | EqualizerPreset::Other => Equalizer::Other,
+    }
+}
+
+fn wire_preset(preset: Preset) -> EqualizerPreset {
+    match preset {
+        Preset::Off => EqualizerPreset::Off,
+        Preset::Bright => EqualizerPreset::Bright,
+        Preset::Excited => EqualizerPreset::Excited,
+        Preset::Mellow => EqualizerPreset::Mellow,
+        Preset::Relaxed => EqualizerPreset::Relaxed,
+        Preset::Vocal => EqualizerPreset::Vocal,
+        Preset::TrebleBoost => EqualizerPreset::TrebleBoost,
+        Preset::BassBoost => EqualizerPreset::BassBoost,
+        Preset::Speech => EqualizerPreset::Speech,
+        Preset::Custom1 => EqualizerPreset::Custom1,
+        Preset::Custom2 => EqualizerPreset::Custom2,
+    }
+}
+
 fn headset(state: HeadsetState) -> Headset {
     Headset {
+        battery: state.battery.map(battery),
+        equalizer: state
+            .equalizer
+            .map(|equalizer| self::equalizer(equalizer.preset)),
         link: link(state.link),
         ambient: state.ambient.map(|ambient| Ambient {
             mode: mode(ambient.mode),
@@ -148,6 +199,25 @@ impl HeadsetControl for HubControl {
                 HubError::UnknownHeadset(_) | HubError::NotLinked(_) => HeadsetFault::NotLinked,
                 HubError::Invalid(_) | HubError::Busy => HeadsetFault::Refused,
             })
+    }
+
+    fn set_equalizer(&self, preset: Preset) -> Result<(), HeadsetFault> {
+        let address = self.address().ok_or(HeadsetFault::NotLinked)?;
+        let change = EqualizerChange::Preset {
+            preset: wire_preset(preset),
+        };
+        self.hub
+            .set_equalizer(&address, change)
+            .map_err(|error| match error {
+                HubError::UnknownHeadset(_) | HubError::NotLinked(_) => HeadsetFault::NotLinked,
+                HubError::Invalid(_) | HubError::Busy => HeadsetFault::Refused,
+            })
+    }
+
+    fn resume(&self) {
+        if let Some(address) = self.address() {
+            let _ = self.hub.resume(&address);
+        }
     }
 
     fn open(&self) {
@@ -414,6 +484,85 @@ mod tests {
 
         hub.present(Vec::new());
         assert_eq!(control.set_ambient(ambient), Err(HeadsetFault::NotLinked));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_battery_and_the_equalizer_are_followed() {
+        let (hub, _requests) = HeadsetHub::new();
+        let control = HubControl::start(hub.clone());
+        let mut view = control.watch();
+        hub.present(vec![info("AA")]);
+        hub.update_state("AA", |state| {
+            state.link = HeadsetLink::Connected;
+            state.battery = Some(HeadsetBattery {
+                percent: 80,
+                charging: true,
+            });
+            state.equalizer = Some(hubergamof_protocol::Equalizer {
+                preset: EqualizerPreset::BassBoost,
+                clear_bass: 0,
+                bands: [0; 5],
+            });
+        });
+        let seen = seen(&mut view, |seen| seen.battery.is_some()).await;
+        assert_eq!(
+            seen.battery,
+            Some(Battery {
+                percent: 80,
+                charging: true
+            })
+        );
+        assert_eq!(seen.equalizer, Some(Equalizer::Preset(Preset::BassBoost)));
+    }
+
+    #[test]
+    fn a_manual_equalizer_chooses_no_preset_and_every_preset_round_trips() {
+        assert_eq!(equalizer(EqualizerPreset::Manual), Equalizer::Other);
+        assert_eq!(equalizer(EqualizerPreset::Other), Equalizer::Other);
+        for preset in Preset::ALL {
+            assert_eq!(equalizer(wire_preset(preset)), Equalizer::Preset(preset));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_preset_goes_to_the_first_headphones_once_linked() {
+        let (hub, mut requests) = HeadsetHub::new();
+        let control = HubControl::start(hub.clone());
+        assert_eq!(
+            control.set_equalizer(Preset::Vocal),
+            Err(HeadsetFault::NotLinked)
+        );
+        hub.present(vec![info("AA")]);
+        assert_eq!(
+            control.set_equalizer(Preset::Vocal),
+            Err(HeadsetFault::NotLinked)
+        );
+        say(
+            &hub,
+            "AA",
+            HeadsetLink::Connected,
+            sound(AmbientMode::Off, 0),
+        );
+        assert_eq!(control.set_equalizer(Preset::Vocal), Ok(()));
+        let sent = request(&mut requests).await;
+        assert_eq!(
+            sent.action,
+            Action::SetEqualizer(EqualizerChange::Preset {
+                preset: EqualizerPreset::Vocal
+            })
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn resuming_asks_the_hub_to_open_the_link_again() {
+        let (hub, mut requests) = HeadsetHub::new();
+        let control = HubControl::start(hub.clone());
+        control.resume();
+        assert!(requests.try_recv().is_err());
+        hub.present(vec![info("AA")]);
+        control.resume();
+        let sent = request(&mut requests).await;
+        assert_eq!((sent.address.as_str(), sent.action), ("AA", Action::Resume));
     }
 
     #[tokio::test(start_paused = true)]

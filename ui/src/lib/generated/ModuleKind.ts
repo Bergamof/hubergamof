@@ -5,5 +5,9 @@
  *
  * Kept as an open string rather than an enum so that future external modules
  * can be configured without changing the contract.
+ *
+ * A kind that was renamed is read under its new name, so that what earlier
+ * versions stored (a key on a deck, a place in the radial menu, a mouse
+ * button) keeps working: see [`RENAMED_KINDS`].
  */
 export type ModuleKind = string;

@@ -34,6 +34,7 @@ use hubergamof_manager::machine::ssh::{SshConfigHub, SshFiles};
 use hubergamof_manager::machine::{MachineHub, MachineShell};
 use hubergamof_manager::module_host::{HostServices, ModuleHost};
 use hubergamof_manager::mouse_actions::ButtonActions;
+use hubergamof_manager::mouse_control::HubMice;
 use hubergamof_manager::mouse_engine::{HidrawSource, MouseSupervisor, SCAN_INTERVAL};
 use hubergamof_manager::mouse_hub::{MouseHub, MouseRegistration};
 use hubergamof_manager::radial::{
@@ -56,7 +57,7 @@ use hubergamof_manager::update::{
     MemoryPolicyStore, PackageInstaller, SimulatedInstaller, SimulatedReleases, SocketChannel,
     SystemPackages, UnsupportedInstaller, UpdateHandle, UpdateParts, UpdatePolicy, Version, wire,
 };
-use hubergamof_modules::headphones::NoHeadset;
+use hubergamof_modules::devices::NoHeadset;
 use hubergamof_modules::teams;
 use hubergamof_modules::{BuiltinServices, builtin_registry_with};
 use hubergamof_mouse::diagnostics::{self, Action, parse_waveform};
@@ -65,7 +66,7 @@ use hubergamof_protocol::{
     DPI_RANGE, DPI_STEP, HapticLevel, HapticWaveform, HeadsetInfo, MouseBattery, MouseInfo,
     MouseModel, WHEEL_THRESHOLD_RANGE, WheelMode,
 };
-use tokio::signal::unix::{SignalKind, signal};
+use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tracing_subscriber::EnvFilter;
@@ -590,7 +591,16 @@ async fn run_open(port: u16) -> Result<()> {
     Ok(())
 }
 
-async fn run_manager(cli: Cli) -> Result<()> {
+/// The signals that end the manager: SIGTERM and SIGHUP.
+fn stop_signals() -> Result<(Signal, Signal)> {
+    let terminate = signal(SignalKind::terminate()).context("cannot listen for SIGTERM")?;
+    // A closed terminal must not kill the process before the mice are given
+    // back.
+    let hangup = signal(SignalKind::hangup()).context("cannot listen for SIGHUP")?;
+    Ok((terminate, hangup))
+}
+
+fn log_start(cli: &Cli) {
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         demo = cli.demo,
@@ -598,15 +608,17 @@ async fn run_manager(cli: Cli) -> Result<()> {
         config_dir = %cli.config_dir.display(),
         "hubergamof starting"
     );
-    let mut terminate = signal(SignalKind::terminate()).context("cannot listen for SIGTERM")?;
-    // A closed terminal must not kill the process before the mice are given
-    // back.
-    let mut hangup = signal(SignalKind::hangup()).context("cannot listen for SIGHUP")?;
+}
+
+async fn run_manager(cli: Cli) -> Result<()> {
+    log_start(&cli);
+    let (mut terminate, mut hangup) = stop_signals()?;
     let (shutdown, stopping) = watch::channel(false);
 
     // The mice, started after the devices, play their haptic events.
     let haptics = Arc::new(HapticRelay::new());
-    let (mut services, headsets) = real_services(&cli, haptics.clone(), stopping.clone())?;
+    let (mut services, headsets, mice_list) =
+        real_services(&cli, haptics.clone(), stopping.clone())?;
     let catalog = catalog_of(&services).await?;
     let store = services.store.clone();
     let renderer = Arc::clone(&services.renderer);
@@ -616,9 +628,12 @@ async fn run_manager(cli: Cli) -> Result<()> {
     let (host, mut host_task) = start_module_host(&services);
     // The devices place the modules of the application instead of making their own.
     services.application = Some(host.clone());
-    let (mouse_hub, mice) =
-        start_mice_or_stop_host((&cli, &services, &engines, &haptics), &host, &mut host_task)
-            .await?;
+    let (mouse_hub, mice) = start_mice_or_stop_host(
+        (&cli, &services, &engines, &haptics),
+        (&host, &mice_list),
+        &mut host_task,
+    )
+    .await?;
     let screen_lock = Arc::clone(&services.screen_lock);
     let supervisor = Supervisor::start_in(&discovery, services, engines);
     let updates = start_update_service(&cli, stopping.clone());
@@ -730,11 +745,15 @@ fn start_module_host(services: &EngineServices) -> (ModuleHost, tokio::task::Joi
 /// that the manager stops) and the error.
 async fn start_mice_or_stop_host(
     (cli, services, engines, haptics): (&Cli, &EngineServices, &EngineRegistry, &HapticRelay),
-    host: &ModuleHost,
+    (host, listed): (&ModuleHost, &HubMice),
     host_task: &mut tokio::task::JoinHandle<()>,
 ) -> Result<(MouseHub, Mice)> {
     match start_mouse_service(cli, services, engines, haptics, host) {
-        Ok(started) => Ok(started),
+        Ok(started) => {
+            // The devices module lists the mice of the hub from now on.
+            listed.connect(started.0.clone());
+            Ok(started)
+        }
         Err(error) => {
             stop_host(host, host_task).await;
             Err(error)
@@ -1196,10 +1215,13 @@ fn real_services(
     cli: &Cli,
     haptics: Arc<dyn HapticOutput>,
     stopping: watch::Receiver<bool>,
-) -> Result<(EngineServices, Option<HeadsetHub>)> {
-    // Before the modules: the headphones module drives the hub.
+) -> Result<(EngineServices, Option<HeadsetHub>, Arc<HubMice>)> {
+    // Before the modules: the devices module drives the hub.
     let headsets = start_headsets(cli, stopping);
     let mut builtins = builtin_services(cli.demo);
+    // The mice come later: the hub is made once the devices are known.
+    let listed_mice = HubMice::new();
+    builtins.mice = listed_mice.clone();
     if let Some(hub) = headsets.clone() {
         builtins.headset = HubControl::start(hub);
     } else if cli.no_headsets {
@@ -1212,7 +1234,7 @@ fn real_services(
         screen_lock(cli.demo),
         haptics,
     )?;
-    Ok((services, headsets))
+    Ok((services, headsets, listed_mice))
 }
 
 fn services(

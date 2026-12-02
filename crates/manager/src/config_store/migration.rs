@@ -230,6 +230,27 @@ mod tests {
     }
 
     #[test]
+    fn the_headphones_module_a_deck_placed_is_the_devices_module() {
+        let stored = serde_json::to_string(&upgraded())
+            .unwrap()
+            .replace(r#""kind":"audio""#, r#""kind":"headphones""#);
+        assert!(stored.contains(r#""kind":"headphones""#));
+        let config = parse_config(stored.as_bytes()).unwrap();
+        assert!(
+            config
+                .modules
+                .iter()
+                .any(|module| module.kind == "devices".into())
+        );
+        assert!(
+            config
+                .modules
+                .iter()
+                .all(|module| module.kind != "headphones".into())
+        );
+    }
+
+    #[test]
     fn an_unknown_dial_instance_becomes_nothing() {
         let first = FIRST_CONFIG.replace(r#""dials": ["volume""#, r#""dials": ["ghost""#);
         let config = parse_config(first.as_bytes()).unwrap();
