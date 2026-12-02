@@ -24,6 +24,7 @@ et le projet respecte le [versionnement sémantique](https://semver.org/lang/fr/
 
 ### Corrigé
 
+- Casque Sony : le niveau du son ambiant est conservé quand on change de mode (le casque annonce 1 hors du mode « Son ambiant ») ; il est rétabli au retour en mode ambiant, avec ou sans réduction de bruit.
 - Casque Sony : les niveaux de l'égaliseur affichés ne suivaient plus un réglage (#175) : la session relit désormais l'égaliseur du casque après chaque changement, au lieu de ne compter que sur sa notification.
 - Sécurité : `ws` forcé en ^8.23.0 côté interface (GHSA-37g9-w4hg-h9qr, déni de service par mémoire, tiré par les outils de test).
 - Sécurité : `cross-spawn` forcé en ^7.1.2 côté interface (GHSA-ghv9-86vm-4v8m, injection de commande sous Windows, tiré par eslint).
