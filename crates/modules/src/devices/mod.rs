@@ -38,6 +38,9 @@ pub use backend::{
     Ambient, Battery, Equalizer, Headset, HeadsetControl, HeadsetFault, Link, MAX_LEVEL, Mode,
     NoHeadset, Preset,
 };
+pub use battery::{
+    FONT_SIZE as BATTERY_FONT_SIZE, badge as battery_badge, text_room as battery_text_room,
+};
 pub use mice::{Mouse, MouseDirectory, MouseFault, NoMice, SimulatedMice};
 pub use simulated::SimulatedHeadset;
 
