@@ -10,8 +10,8 @@ auditConfig:
 
 # GHSA-ghv9-86vm-4v8m : cross-spawn < 7.1.0 (injection de commande sous Windows) tiré par
 # eslint ; à retirer quand eslint exige lui-même une version corrigée.
-# GHSA-37g9-w4hg-h9qr : ws >= 8.0.0 < 8.23.0 (sévérité haute) tiré par @vitest/browser (outils de
-# test seulement) ; à retirer quand vitest exige lui-même une version corrigée.
 overrides:
   cross-spawn: ^7.1.2
+  # GHSA-37g9-w4hg-h9qr : ws >=8.0.0 <8.23.0 (déni de service par mémoire) tiré par jsdom/vitest ;
+  # à retirer quand les outils exigent eux-mêmes une version corrigée.
   ws: ^8.23.0
