@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hubergamof_module_api::{
-    Command, DialFunctionId, Feedback, ModuleInstanceId, ModuleSurface, PageContent, PageId,
-    PageItem, RedrawHandle, ScreenLockState, UnreadNotification,
+    Command, DialFunctionId, Feedback, ItemId, ModuleInstanceId, ModuleSurface, PageContent,
+    PageId, PageItem, RedrawHandle, ScreenLockState, UnreadNotification,
 };
 use hubergamof_protocol::{DeviceConfig, DialAssignment, ModuleInstance, ModuleKind};
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
@@ -672,9 +672,24 @@ impl DeviceEngine {
         self.run_context(dial, &context, gesture).await;
     }
 
+    /// The items of the module page shown on the keys, in key order.
+    fn visible_items(&self) -> Vec<ItemId> {
+        let keys = self
+            .last_frame
+            .as_ref()
+            .map_or(&[][..], |frame| &frame.keys);
+        keys.iter()
+            .filter_map(|key| match &key.target {
+                Some(KeyTarget::Item { item, .. }) => Some(item.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Hands `gesture` to the module of `context`, if its page declares it.
     async fn run_context(&mut self, dial: u8, context: &ContextFace, gesture: ContextGesture) {
-        let Some(call) = context.call(gesture) else {
+        let visible = self.visible_items();
+        let Some(call) = context.call(gesture, visible) else {
             return;
         };
         let surfaces = self.pressed_dial_surfaces(dial);

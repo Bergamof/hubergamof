@@ -91,6 +91,20 @@ impl Fixture {
     }
 }
 
+#[tokio::test]
+async fn the_rotation_tells_the_module_which_items_are_on_the_keys() {
+    let fixture = contextual_fixture(40).await;
+    fixture.open_list().await;
+    fixture
+        .declare(ContextDial::none().rotating("Choisir"))
+        .await;
+
+    fixture.engine.rotate_dial(DIAL, 1).await.unwrap();
+    let first = fixture.probe.context_visible.lock().unwrap().clone();
+    let on_keys: Vec<String> = (0..8).map(|index| format!("i{index}")).collect();
+    assert_eq!(first, [on_keys]);
+}
+
 #[tokio::test(start_paused = true)]
 async fn nothing_is_shown_nor_done_where_nothing_is_declared() {
     let fixture = contextual_fixture(4).await;

@@ -114,12 +114,12 @@ pub(crate) enum ContextGesture {
 impl ContextFace {
     /// The handler call for `gesture`, only if the page declares what the
     /// gesture does: the one place of that rule.
-    pub(crate) fn call(&self, gesture: ContextGesture) -> Option<Call> {
+    pub(crate) fn call(&self, gesture: ContextGesture, visible: Vec<ItemId>) -> Option<Call> {
         let dial = &self.dial;
         let page = self.page.clone();
         match gesture {
             ContextGesture::Rotate(ticks) if dial.reacts_to_rotation() => {
-                Some(Call::ContextRotate(page, ticks))
+                Some(Call::ContextRotate(page, ticks, visible))
             }
             ContextGesture::Press if dial.reacts_to_press() => Some(Call::ContextPress(page)),
             ContextGesture::LongPress if dial.reacts_to_long_press() => {

@@ -1236,8 +1236,20 @@ const DB: &str = "container/boutique-db-1";
 const PROMETHEUS: &str = "container/supervision-prometheus-1";
 
 impl Harness {
+    /// Turns the dial with every item of the page on the keys.
     async fn rotate(&mut self, page: &str, ticks: i32) {
-        self.module.on_context_rotate(&page.into(), ticks).await;
+        let visible: Vec<ItemId> = self
+            .page(page)
+            .map(|content| content.items.into_iter().map(|item| item.id).collect())
+            .unwrap_or_default();
+        self.rotate_seeing(page, ticks, &visible).await;
+    }
+
+    /// Turns the dial while only `visible` items are on the keys.
+    async fn rotate_seeing(&mut self, page: &str, ticks: i32, visible: &[ItemId]) {
+        self.module
+            .on_context_rotate(&page.into(), ticks, visible)
+            .await;
     }
 
     async fn tick(&mut self, page: &str) {
@@ -1328,6 +1340,33 @@ async fn turning_moves_the_cursor_over_the_entries_and_wraps_around() {
     let mut other = Harness::start(&json!({})).await;
     other.rotate(SHOP, -1).await;
     assert_eq!(other.focused(SHOP), [WEB]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cursor_scrolled_out_of_sight_starts_over_from_what_is_shown() {
+    let mut harness = Harness::start(&json!({})).await;
+    harness.rotate(SHOP, 1).await;
+    assert_eq!(harness.focused(SHOP), [API]);
+
+    // Only the last two entries are on the keys: the cursor is off them.
+    let shown: Vec<ItemId> = [DB, WEB].into_iter().map(Into::into).collect();
+    harness.rotate_seeing(SHOP, 1, &shown).await;
+    assert_eq!(
+        harness.focused(SHOP),
+        [DB],
+        "first shown, not the one after api"
+    );
+
+    harness.rotate_seeing(SHOP, 1, &shown).await;
+    assert_eq!(
+        harness.focused(SHOP),
+        [WEB],
+        "in sight, it moves on as usual"
+    );
+
+    let above: Vec<ItemId> = [API, DB].into_iter().map(Into::into).collect();
+    harness.rotate_seeing(SHOP, -1, &above).await;
+    assert_eq!(harness.focused(SHOP), [DB], "last shown when turning back");
 }
 
 #[tokio::test(start_paused = true)]

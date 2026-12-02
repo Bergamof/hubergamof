@@ -7,6 +7,10 @@ et le projet respecte le [versionnement sémantique](https://semver.org/lang/fr/
 
 ## [Non publié]
 
+### Corrigé
+
+- Docker : sur la page d'un projet, la molette contextuelle ne reprend plus depuis un conteneur sélectionné puis sorti de l'écran par le défilement ; sans sélection visible, le premier cran choisit le premier (sens horaire) ou le dernier (sens inverse) conteneur affiché (#172).
+
 ### Ajouté
 
 - Batterie : l'icône suit le niveau mesuré (0 à 4 barres, paliers à 10, 30, 55 et 80 %) sur la souris, le casque, l'accueil, la liste des appareils et le menu latéral ; le pourcentage et les mots « faible » / « en charge » restent écrits, la couleur ne porte pas seule l'état.
