@@ -60,9 +60,9 @@ fn with_battery(key: KeyContent, battery: Option<Battery>) -> KeyContent {
 
 fn mode_icon(mode: Mode) -> &'static hubergamof_module_api::ImageData {
     match mode {
-        Mode::NoiseCancelling => &icons::ANC,
-        Mode::Ambient | Mode::WindReduction => &icons::EAR,
-        Mode::Off => &icons::HEADPHONES,
+        Mode::NoiseCancelling => &icons::MODE_ANC,
+        Mode::Ambient | Mode::WindReduction => &icons::MODE_AMBIENT,
+        Mode::Off => &icons::MODE_OFF,
     }
 }
 
@@ -247,7 +247,7 @@ impl Devices {
         let Some(ambient) = ambient.filter(|ambient| ambient.mode == Mode::Ambient) else {
             return PageContent::new(ANC_LABEL, items);
         };
-        let level = KeyContent::with_icon(&icons::EAR, VOICE_LABEL)
+        let level = KeyContent::with_icon(&icons::VOICE, VOICE_LABEL)
             .with_caption(ambient.level.to_string())
             .checked(ambient.focus_on_voice);
         items.push(PageItem::new(VOICE_ITEM.into(), level));
@@ -335,7 +335,7 @@ fn equalizer_page(headset: &Headset) -> PageContent {
     let items = Preset::ALL
         .into_iter()
         .map(|preset| {
-            let key = KeyContent::with_icon(&icons::EQUALIZER, preset_label(preset))
+            let key = KeyContent::with_icon(&icons::preset(preset), preset_label(preset))
                 .checked(headset.equalizer == Some(Equalizer::Preset(preset)));
             PageItem::new(
                 ItemId(format!("{PRESET_PREFIX}{}", preset_name(preset))),

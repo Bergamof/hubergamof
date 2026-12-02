@@ -7,22 +7,48 @@ use std::sync::LazyLock;
 
 use hubergamof_module_api::{HapticWaveform, ImageData};
 
+use super::Preset;
 use crate::icons::{asset, svg};
 
-/// The module: a mouse and headphones.
+/// The module: a headphones and a mouse, connected.
 pub(super) static DEVICES: LazyLock<ImageData> = LazyLock::new(|| svg(asset!("devices")));
 /// Headphones.
 pub(super) static HEADPHONES: LazyLock<ImageData> =
     LazyLock::new(|| svg(asset!("devices-headphones")));
 /// A mouse.
 pub(super) static MOUSE: LazyLock<ImageData> = LazyLock::new(|| svg(asset!("devices-mouse")));
-/// Noise cancelling.
+/// Noise cancelling, the page of the headphones.
 pub(super) static ANC: LazyLock<ImageData> = LazyLock::new(|| svg(asset!("devices-anc")));
-/// Outside sound let through.
-pub(super) static EAR: LazyLock<ImageData> = LazyLock::new(|| svg(asset!("devices-ear")));
-/// Equalizer.
+/// The headphones without noise cancelling or ambient sound.
+pub(super) static MODE_OFF: LazyLock<ImageData> = LazyLock::new(|| svg(asset!("devices-mode-off")));
+/// The noise cancelling mode.
+pub(super) static MODE_ANC: LazyLock<ImageData> = LazyLock::new(|| svg(asset!("devices-mode-anc")));
+/// The ambient sound mode.
+pub(super) static MODE_AMBIENT: LazyLock<ImageData> =
+    LazyLock::new(|| svg(asset!("devices-mode-ambient")));
+/// The voice mode of the ambient sound.
+pub(super) static VOICE: LazyLock<ImageData> = LazyLock::new(|| svg(asset!("devices-voice")));
+/// Equalizer, the page of the presets.
 pub(super) static EQUALIZER: LazyLock<ImageData> =
     LazyLock::new(|| svg(asset!("devices-equalizer")));
+
+/// The curve of an equalizer preset.
+pub(super) fn preset(preset: Preset) -> ImageData {
+    let source = match preset {
+        Preset::Off => asset!("devices-eq-off"),
+        Preset::Bright => asset!("devices-eq-bright"),
+        Preset::Excited => asset!("devices-eq-excited"),
+        Preset::Mellow => asset!("devices-eq-mellow"),
+        Preset::Relaxed => asset!("devices-eq-relaxed"),
+        Preset::Vocal => asset!("devices-eq-vocal"),
+        Preset::TrebleBoost => asset!("devices-eq-treble-boost"),
+        Preset::BassBoost => asset!("devices-eq-bass-boost"),
+        Preset::Speech => asset!("devices-eq-speech"),
+        Preset::Custom1 => asset!("devices-eq-custom-1"),
+        Preset::Custom2 => asset!("devices-eq-custom-2"),
+    };
+    svg(source)
+}
 
 /// Height of the bars of a wave, from 1 (a whisper) to [`PEAK`] (full), left
 /// to right. The shapes describe the feel of each waveform; the pattern the
@@ -102,6 +128,18 @@ pub(super) fn wave(waveform: HapticWaveform) -> ImageData {
 mod tests {
     use super::*;
     use crate::icons::is_complete_svg;
+
+    #[test]
+    fn every_preset_has_its_own_complete_curve() {
+        let mut seen = Vec::new();
+        for preset in Preset::ALL {
+            let icon = super::preset(preset);
+            let source = std::str::from_utf8(&icon.bytes).unwrap();
+            assert!(is_complete_svg(source), "{preset:?}");
+            assert!(!seen.contains(&icon), "{preset:?} looks like another");
+            seen.push(icon);
+        }
+    }
 
     #[test]
     fn every_waveform_has_its_own_complete_wave() {
