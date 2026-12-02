@@ -249,8 +249,7 @@ impl Devices {
         };
         let level = KeyContent::with_icon(&icons::EAR, VOICE_LABEL)
             .with_caption(ambient.level.to_string())
-            .checked(ambient.focus_on_voice)
-            .focused(true);
+            .checked(ambient.focus_on_voice);
         items.push(PageItem::new(VOICE_ITEM.into(), level));
         PageContent::new(ANC_LABEL, items).with_context_dial(
             ContextDial::none()

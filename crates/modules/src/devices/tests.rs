@@ -753,7 +753,8 @@ async fn in_ambient_mode_a_key_shows_the_level_and_the_dial_sets_it() {
     let level = content.items.last().unwrap();
     assert_eq!(level.id.0, "voice");
     assert_eq!(level.key.caption.as_deref(), Some("10"));
-    assert!(level.key.focused && !level.key.checked);
+    // No frame around the key: the dial hint says what the dial does.
+    assert!(!level.key.focused && !level.key.checked);
     assert_eq!(
         content.context_dial,
         ContextDial::none()
