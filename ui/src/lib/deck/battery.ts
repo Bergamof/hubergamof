@@ -17,6 +17,7 @@ export function isLow(battery: BatteryReading): boolean {
 /** Bars drawn in the battery icon, from empty (0) to full. */
 export const BATTERY_BARS = 4;
 
+/** The bars and the « low » warning ({@link LOW_BATTERY_PERCENT}) are independent: 11 to 20 % shows one bar and warns. */
 /** Upper charge (in percent) of each level below full: 0, 1, 2 then 3 bars; above the last, all four. */
 const BAR_LIMITS = [10, 30, 55, 80] as const;
 
