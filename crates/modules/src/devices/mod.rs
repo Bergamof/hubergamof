@@ -17,6 +17,7 @@
 //! is open the petal shows nothing and a change shows ⚠.
 
 mod backend;
+mod battery;
 mod icons;
 mod mice;
 mod pages;

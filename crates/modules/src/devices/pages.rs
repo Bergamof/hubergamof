@@ -2,12 +2,13 @@
 //! mouse, the settings of the headphones (noise cancelling, equalizer).
 
 use hubergamof_module_api::{
-    Command, ContextDial, HapticWaveform, ItemId, KeyContent, PageContent, PageId, PageItem,
+    Command, ContextDial, HapticWaveform, ImageData, ItemId, KeyContent, PageContent, PageId,
+    PageItem,
 };
 
 use super::{
-    Battery, Devices, Equalizer, Headset, MODULE_LABEL, Mode, Mouse, Outcome, Preset, icons,
-    mode_label,
+    Battery, Devices, Equalizer, Headset, MODULE_LABEL, Mode, Mouse, Outcome, Preset, battery,
+    icons, mode_label,
 };
 
 /// The list of the devices.
@@ -44,17 +45,11 @@ fn haptics_page(serial: &str) -> PageId {
     PageId(format!("{HAPTICS_PREFIX}{serial}"))
 }
 
-/// What a battery says on top of a key: its charge, with a `+` while it
-/// charges.
-fn battery_caption(battery: Battery) -> String {
-    let plus = if battery.charging { "+" } else { "" };
-    format!("{plus}{}%", battery.percent)
-}
-
-fn with_battery(key: KeyContent, battery: Option<Battery>) -> KeyContent {
+/// A device's key: its icon under the badge of its battery, when it has one.
+fn device_key(icon: &ImageData, name: impl Into<String>, battery: Option<Battery>) -> KeyContent {
     match battery {
-        Some(battery) => key.with_caption(battery_caption(battery)),
-        None => key,
+        Some(battery) => KeyContent::with_icon(&battery::badge(icon, battery), name),
+        None => KeyContent::with_icon(icon, name),
     }
 }
 
@@ -208,18 +203,16 @@ impl Devices {
             .mice
             .iter()
             .map(|mouse| {
-                let key = KeyContent::with_icon(&icons::MOUSE, mouse.name.clone());
                 PageItem::new(
                     ItemId(format!("{MOUSE_PREFIX}{}", mouse.serial)),
-                    with_battery(key, mouse.battery),
+                    device_key(&icons::MOUSE, mouse.name.clone(), mouse.battery),
                 )
             })
             .collect();
         if let Some(headset) = &self.headset {
-            let key = KeyContent::with_icon(&icons::HEADPHONES, HEADSET_LABEL);
             items.push(PageItem::new(
                 HEADSET_ITEM.into(),
-                with_battery(key, headset.battery),
+                device_key(&icons::HEADPHONES, HEADSET_LABEL, headset.battery),
             ));
         }
         if items.is_empty() {

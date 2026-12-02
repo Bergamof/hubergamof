@@ -564,21 +564,30 @@ async fn the_list_shows_each_device_with_its_battery_as_a_badge() {
         ..headset(Link::Connected, None)
     });
     pages.settle().await;
+    let content = pages.content("devices");
+    // The battery is drawn on the icon, not written as a caption.
+    assert!(content.items.iter().all(|item| item.key.caption.is_none()));
+    let badge = |index: usize| {
+        let image = content.items[index].key.image.clone().unwrap();
+        String::from_utf8(image.bytes.to_vec()).unwrap()
+    };
+    // Mouse a: 72 % (green). Mouse b: low (red) and charging (bolt). Mouse c:
+    // no battery known, so the plain icon. Headphones: 64 %.
+    assert!(badge(0).contains("#34D399") && !badge(0).contains("<polygon"));
+    assert!(badge(1).contains("#F87171") && badge(1).contains("<polygon"));
+    assert_eq!(badge(2).as_bytes(), icons::MOUSE.bytes.as_ref());
+    assert!(badge(3).contains("#34D399"));
+    let labels: Vec<_> = keys(&content)
+        .into_iter()
+        .map(|(id, label, _)| (id, label))
+        .collect();
     assert_eq!(
-        keys(&pages.content("devices")),
+        labels,
         [
-            (
-                "mouse:a".into(),
-                Some("Souris a".into()),
-                Some("72%".into())
-            ),
-            (
-                "mouse:b".into(),
-                Some("Souris b".into()),
-                Some("+15%".into())
-            ),
-            ("mouse:c".into(), Some("Souris c".into()), None),
-            ("headset".into(), Some("Casque".into()), Some("64%".into())),
+            ("mouse:a".into(), Some("Souris a".into())),
+            ("mouse:b".into(), Some("Souris b".into())),
+            ("mouse:c".into(), Some("Souris c".into())),
+            ("headset".into(), Some("Casque".into())),
         ]
     );
 }
