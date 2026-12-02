@@ -3,14 +3,12 @@
 //! it while the device charges.
 //!
 //! The text is the font of the key labels (`Noto Sans`, the font the host
-//! embeds for SVG sources), written over a pill that is dark whatever the
-//! theme, so it keeps its contrast on a light or a dark key. Where the text
-//! lies on the filled part it turns dark, where it lies on the empty part it
-//! is white. The pill must hold the widest charge (`100%`): the manager
+//! embeds for SVG sources), white with a thin dark outline, written over a
+//! pill that is dark whatever the theme: it keeps its contrast on the empty
+//! part, on the colour of the gauge, on a light or a dark key, and it is one
+//! colour from end to end wherever the gauge stops. The pill must hold the widest charge (`100%`): the manager
 //! measures every charge with the real font (`tests/battery_badge.rs`), so
 //! that nothing overflows.
-
-use std::fmt::Write as _;
 
 use hubergamof_module_api::ImageData;
 
@@ -52,8 +50,10 @@ const AMBER: &str = "#FBBF24";
 const GREEN: &str = "#34D399";
 const PILL_FILL: &str = "#12151A";
 const PILL_BORDER: &str = "#E5E7EB";
-const TEXT_ON_EMPTY: &str = "#FFFFFF";
-const TEXT_ON_GAUGE: &str = "#0B1410";
+const TEXT_FILL: &str = "#FFFFFF";
+const TEXT_OUTLINE: &str = "#0B1410";
+/// Width of the outline of the text, centred on the edge of the letters.
+const TEXT_OUTLINE_WIDTH: f32 = 2.4;
 
 fn color(percent: u8) -> &'static str {
     if percent <= LOW {
@@ -78,47 +78,40 @@ fn pill() -> String {
     )
 }
 
-/// The room the text of the charge has in the pill, on both sides of it, less a
+/// The room the text of the charge has in the pill, outline included, less a
 /// hair of margin.
 #[must_use]
 pub fn text_room() -> f32 {
-    PILL[2] - 2.0 * INSET - 1.0
+    PILL[2] - 2.0 * INSET - TEXT_OUTLINE_WIDTH - 1.0
 }
 
-/// The charge, once in `fill` colour.
-fn text(percent: u8, fill: &str) -> String {
+/// The charge, white, its outline drawn first so that it stays under the
+/// letters and does not thin them.
+fn text(percent: u8) -> String {
     let [x, y, width, height] = PILL;
     format!(
         "<text x=\"{}\" y=\"{}\" font-family=\"{FONT_FAMILY}\" font-size=\"{FONT_SIZE}\" \
-         font-weight=\"{FONT_WEIGHT}\" text-anchor=\"middle\" fill=\"{fill}\">{percent}%</text>",
+         font-weight=\"{FONT_WEIGHT}\" text-anchor=\"middle\" fill=\"{TEXT_FILL}\" \
+         stroke=\"{TEXT_OUTLINE}\" stroke-width=\"{TEXT_OUTLINE_WIDTH}\" \
+         stroke-linejoin=\"round\" paint-order=\"stroke\">{percent}%</text>",
         x + width / 2.0,
         y + height / 2.0 + FONT_SIZE * BASELINE_SHIFT,
     )
 }
 
-/// The gauge, and the charge written over it: white on the empty part of the
-/// pill, dark on the filled part.
+/// The gauge, and the charge written over it.
 fn gauge(percent: u8) -> String {
     let [x, y, width, height] = PILL;
-    let (left, top) = (x + INSET, y + INSET);
     let (inner_width, inner_height) = (width - 2.0 * INSET, height - 2.0 * INSET);
     let filled = inner_width * f32::from(percent) / 100.0;
-    let mut source = format!(
-        "<rect x=\"{left}\" y=\"{top}\" width=\"{filled}\" height=\"{inner_height}\" \
+    format!(
+        "<rect x=\"{}\" y=\"{}\" width=\"{filled}\" height=\"{inner_height}\" \
          rx=\"{GAUGE_RADIUS}\" fill=\"{}\"/>{}",
+        x + INSET,
+        y + INSET,
         color(percent),
-        text(percent, TEXT_ON_EMPTY),
-    );
-    if percent > 0 {
-        // Writing to a String cannot fail.
-        let _ = write!(
-            source,
-            "<clipPath id=\"gauge\"><rect x=\"{left}\" y=\"{top}\" width=\"{filled}\" \
-             height=\"{inner_height}\"/></clipPath><g clip-path=\"url(#gauge)\">{}</g>",
-            text(percent, TEXT_ON_GAUGE),
-        );
-    }
-    source
+        text(percent),
+    )
 }
 
 /// The bolt of a device that charges, left of the pill and level with it.
@@ -221,11 +214,13 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_battery_has_no_gauge_to_write_over() {
-        let empty = source(0, false);
-        assert!(empty.contains(">0%</text>"));
-        assert!(!empty.contains("clipPath"));
-        assert!(source(1, false).contains("clipPath"));
+    fn the_text_is_white_with_an_outline_whatever_the_gauge() {
+        for percent in [0, 1, 35, 72, 100] {
+            let drawing = source(percent, false);
+            assert!(drawing.contains(&format!("fill=\"{TEXT_FILL}\" stroke=\"{TEXT_OUTLINE}\"")));
+            assert!(drawing.contains("paint-order=\"stroke\""));
+            assert!(!drawing.contains("clipPath"), "one colour from end to end");
+        }
     }
 
     #[test]
