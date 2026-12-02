@@ -24,6 +24,7 @@ et le projet respecte le [versionnement sémantique](https://semver.org/lang/fr/
 ### Corrigé
 
 - Casque Sony : le niveau du son ambiant est conservé quand on change de mode (le casque annonce 1 hors du mode « Son ambiant ») ; il est rétabli au retour en mode ambiant, avec ou sans réduction de bruit.
+- Sécurité : `ws` forcé en ^8.23.0 côté interface (GHSA-37g9-w4hg-h9qr, sévérité haute, tiré par `@vitest/browser`, outils de test seulement).
 - Sécurité : `cross-spawn` forcé en ^7.1.2 côté interface (GHSA-ghv9-86vm-4v8m, injection de commande sous Windows, tiré par eslint).
 - Sécurité : `curve25519-dalek` passe de 5.0.0 à 5.1.0 (RUSTSEC-2026-0620, calcul faux du backend AVX-512, que le binaire n'active pas) ; `cargo deny` repasse au vert.
 - Accueil : la page ne saute plus quand la liste des périphériques arrive (la place des cartes et de la liste de la barre latérale est réservée) ; le score de performance de Lighthouse repasse au-dessus de 0,9.
