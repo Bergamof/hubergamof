@@ -77,7 +77,7 @@ pub(crate) enum Call {
     ItemPress(PageId, ItemId),
     DialRotate(DialFunctionId, i32),
     DialPress(DialFunctionId),
-    ContextRotate(PageId, i32),
+    ContextRotate(PageId, i32, Vec<ItemId>),
     ContextPress(PageId),
     ContextLongPress(PageId),
     NotificationPress(NotificationId),
@@ -704,8 +704,8 @@ fn invoke(module: &mut dyn Module, call: Call) -> HandlerFuture<'_> {
             Box::pin(async move { module.on_dial_rotate(&function, ticks).await })
         }
         Call::DialPress(function) => Box::pin(async move { module.on_dial_press(&function).await }),
-        Call::ContextRotate(page, ticks) => {
-            Box::pin(async move { module.on_context_rotate(&page, ticks).await })
+        Call::ContextRotate(page, ticks, visible) => {
+            Box::pin(async move { module.on_context_rotate(&page, ticks, &visible).await })
         }
         Call::ContextPress(page) => Box::pin(async move { module.on_context_press(&page).await }),
         Call::ContextLongPress(page) => {

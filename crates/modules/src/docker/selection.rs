@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use hubergamof_module_api::ContextDial;
+use hubergamof_module_api::{ContextDial, ItemId};
 
 use super::compose::is_service_name;
 use super::pages::Page;
@@ -176,6 +176,18 @@ fn moved_cursor(current: Option<usize>, ticks: i32, len: usize) -> usize {
     usize::try_from(target.rem_euclid(len)).unwrap_or(0)
 }
 
+/// Index in `entries` of the one the first step of `ticks` lands on among
+/// those of `visible`, or among all of them when none is shown.
+fn first_shown(entries: &[Selectable], visible: &[ItemId], ticks: i32) -> usize {
+    let shown: Vec<usize> = (0..entries.len())
+        .filter(|&index| visible.iter().any(|item| item.0 == entries[index].item))
+        .collect();
+    if shown.is_empty() {
+        return moved_cursor(None, ticks, entries.len());
+    }
+    shown[moved_cursor(None, ticks, shown.len())]
+}
+
 impl Docker {
     fn selectable(&self, project: &str) -> Vec<Selectable> {
         self.overview()
@@ -207,18 +219,24 @@ impl Docker {
         dial.long_pressing(if all { UNTICK_ALL_HINT } else { TICK_ALL_HINT })
     }
 
-    /// Moves the cursor of `project` by `ticks` entries.
-    pub(super) fn move_cursor(&mut self, project: &str, ticks: i32) {
+    /// Moves the cursor of `project` by `ticks` entries. A cursor that is not
+    /// among the `visible` items of the keys (the page was scrolled away from
+    /// it) is as good as none: the first step starts from the first or last
+    /// entry the user sees.
+    pub(super) fn move_cursor(&mut self, project: &str, ticks: i32, visible: &[ItemId]) {
         let entries = self.selectable(project);
         if entries.is_empty() {
             return;
         }
         self.selection.adopt(project);
-        let current = self
-            .selection
-            .cursor()
+        let cursor = self.selection.cursor();
+        let current = cursor
+            .filter(|cursor| visible.iter().any(|item| item.0 == *cursor))
             .and_then(|cursor| entries.iter().position(|entry| entry.item == cursor));
-        let next = moved_cursor(current, ticks, entries.len());
+        let next = match current {
+            Some(position) => moved_cursor(Some(position), ticks, entries.len()),
+            None => first_shown(&entries, visible, ticks),
+        };
         self.selection.set_cursor(&entries[next].item);
     }
 

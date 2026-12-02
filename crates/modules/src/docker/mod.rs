@@ -617,9 +617,14 @@ impl Module for Docker {
         }
     }
 
-    async fn on_context_rotate(&mut self, page: &PageId, ticks: i32) -> Vec<Command> {
+    async fn on_context_rotate(
+        &mut self,
+        page: &PageId,
+        ticks: i32,
+        visible: &[ItemId],
+    ) -> Vec<Command> {
         if let Some(Page::Project(project)) = Page::parse(&page.0) {
-            self.move_cursor(project, ticks);
+            self.move_cursor(project, ticks, visible);
         }
         Vec::new()
     }
