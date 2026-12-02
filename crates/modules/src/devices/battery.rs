@@ -19,30 +19,30 @@ use super::Battery;
 /// Everything is drawn on the 128 × 128 of the icons.
 const SIZE: f32 = 128.0;
 /// The pill: `[left, top, width, height]`, a nub on its right like a battery.
-pub const PILL: [f32; 4] = [87.1, 4.4, 35.6, 17.8];
-const PILL_RADIUS: f32 = 4.4;
-const PILL_STROKE: f32 = 1.8;
-const NUB_WIDTH: f32 = 2.7;
-const NUB_HEIGHT: f32 = 7.1;
+pub const PILL: [f32; 4] = [78.2, 4.4, 44.5, 22.25];
+const PILL_RADIUS: f32 = 5.5;
+const PILL_STROKE: f32 = 2.25;
+const NUB_WIDTH: f32 = 3.4;
+const NUB_HEIGHT: f32 = 8.9;
 const NUB_GAP: f32 = 0.9;
 /// Room between the border of the pill and its gauge.
-const INSET: f32 = 2.7;
-const GAUGE_RADIUS: f32 = 2.2;
+const INSET: f32 = 3.4;
+const GAUGE_RADIUS: f32 = 2.75;
 /// The text of the charge.
 const FONT_FAMILY: &str = "Noto Sans";
 /// Size of the text of the charge, on the 128 × 128 of the icons.
-pub const FONT_SIZE: f32 = 9.8;
+pub const FONT_SIZE: f32 = 12.25;
 const FONT_WEIGHT: u16 = 600;
 /// Where the baseline sits under the middle of the digits, in font sizes.
 const BASELINE_SHIFT: f32 = 0.36;
 /// The bolt, left of the pill.
-const BOLT_WIDTH: f32 = 7.0;
-const BOLT_HEIGHT: f32 = 12.0;
-const BOLT_GAP: f32 = 4.0;
+const BOLT_WIDTH: f32 = 8.75;
+const BOLT_HEIGHT: f32 = 15.0;
+const BOLT_GAP: f32 = 5.0;
 /// Where the icon goes, under the pill: as large as the room left.
-const ICON_SIZE: f32 = 88.9;
+const ICON_SIZE: f32 = 86.3;
 const ICON_LEFT: f32 = (SIZE - ICON_SIZE) / 2.0;
-const ICON_TOP: f32 = 21.3;
+const ICON_TOP: f32 = 25.8;
 
 /// Charges up to which the gauge is red, then amber; green above.
 const LOW: u8 = 20;
@@ -126,20 +126,20 @@ fn bolt() -> String {
     let [x, y, _, height] = PILL;
     let left = x - BOLT_GAP - BOLT_WIDTH;
     let top = y + (height - BOLT_HEIGHT) / 2.0;
-    // A bolt drawn on a 7 × 12 grid.
+    // A bolt, as fractions of its box.
     let points = [
-        (4.6, 0.0),
-        (0.0, 7.0),
-        (3.2, 7.0),
-        (2.2, 12.0),
-        (7.0, 4.8),
-        (3.8, 4.8),
+        (0.66, 0.0),
+        (0.0, 0.58),
+        (0.46, 0.58),
+        (0.31, 1.0),
+        (1.0, 0.4),
+        (0.54, 0.4),
     ]
-    .map(|(dx, dy)| format!("{},{}", left + dx, top + dy))
+    .map(|(dx, dy)| format!("{},{}", left + dx * BOLT_WIDTH, top + dy * BOLT_HEIGHT))
     .join(" ");
     format!(
         "<polygon points=\"{points}\" fill=\"{AMBER}\" stroke=\"{PILL_FILL}\" \
-         stroke-width=\"0.8\" stroke-linejoin=\"round\"/>"
+         stroke-width=\"1\" stroke-linejoin=\"round\"/>"
     )
 }
 
