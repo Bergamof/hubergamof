@@ -8,6 +8,9 @@
  *
  * A kind that was renamed is read under its new name, so that what earlier
  * versions stored (a key on a deck, a place in the radial menu, a mouse
- * button) keeps working: see [`RENAMED_KINDS`].
+ * button) keeps working: see `RENAMED_KINDS`. This is an assumed exception to the open string: the
+ * built-in module that was renamed lives in this workspace, and a kind
+ * stored by earlier versions has to keep working in every document that
+ * holds one.
  */
 export type ModuleKind = string;

@@ -119,9 +119,43 @@ fn waveform_label(waveform: HapticWaveform) -> &'static str {
     }
 }
 
-fn indexed<T: Copy>(all: &[T], item: &str, prefix: &str) -> Option<T> {
-    let index: usize = item.strip_prefix(prefix)?.parse().ok()?;
-    all.get(index).copied()
+/// The name the contract gives a waveform: stable, unlike its place in
+/// [`HapticWaveform::ALL`].
+fn wave_name(waveform: HapticWaveform) -> String {
+    serde_json::to_value(waveform)
+        .ok()
+        .and_then(|name| name.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+fn wave_of(item: &str) -> Option<HapticWaveform> {
+    let name = item.strip_prefix(WAVE_PREFIX)?;
+    HapticWaveform::ALL
+        .into_iter()
+        .find(|waveform| wave_name(*waveform) == name)
+}
+
+fn preset_name(preset: Preset) -> &'static str {
+    match preset {
+        Preset::Off => "off",
+        Preset::Bright => "bright",
+        Preset::Excited => "excited",
+        Preset::Mellow => "mellow",
+        Preset::Relaxed => "relaxed",
+        Preset::Vocal => "vocal",
+        Preset::TrebleBoost => "treble-boost",
+        Preset::BassBoost => "bass-boost",
+        Preset::Speech => "speech",
+        Preset::Custom1 => "custom-1",
+        Preset::Custom2 => "custom-2",
+    }
+}
+
+fn preset_of(item: &str) -> Option<Preset> {
+    let name = item.strip_prefix(PRESET_PREFIX)?;
+    Preset::ALL
+        .into_iter()
+        .find(|preset| preset_name(*preset) == name)
 }
 
 impl Devices {
@@ -235,7 +269,7 @@ impl Devices {
                 _ => Vec::new(),
             },
             ANC => self.press_anc(item),
-            EQUALIZER => match indexed(&Preset::ALL, item, PRESET_PREFIX) {
+            EQUALIZER => match preset_of(item) {
                 Some(preset) => self.request_preset(preset).commands(),
                 None => Vec::new(),
             },
@@ -275,11 +309,12 @@ impl Devices {
     }
 
     fn play_wave(&self, serial: &str, item: &str) -> Vec<Command> {
-        let Some(waveform) = indexed(&HapticWaveform::ALL, item, WAVE_PREFIX) else {
+        let Some(waveform) = wave_of(item) else {
             return Vec::new();
         };
         match self.directory.play(serial, waveform) {
             Ok(()) => Vec::new(),
+            // Only the alert matters: the mouse left or cannot vibrate.
             Err(_) => Outcome::Failed.commands(),
         }
     }
@@ -300,11 +335,13 @@ fn headset_page() -> PageContent {
 fn equalizer_page(headset: &Headset) -> PageContent {
     let items = Preset::ALL
         .into_iter()
-        .enumerate()
-        .map(|(index, preset)| {
+        .map(|preset| {
             let key = KeyContent::with_icon(&icons::EQUALIZER, preset_label(preset))
                 .checked(headset.equalizer == Some(Equalizer::Preset(preset)));
-            PageItem::new(ItemId(format!("{PRESET_PREFIX}{index}")), key)
+            PageItem::new(
+                ItemId(format!("{PRESET_PREFIX}{}", preset_name(preset))),
+                key,
+            )
         })
         .collect();
     PageContent::new(EQUALIZER_LABEL, items)
@@ -313,10 +350,9 @@ fn equalizer_page(headset: &Headset) -> PageContent {
 fn haptic_page(mouse: &Mouse) -> PageContent {
     let items = HapticWaveform::ALL
         .into_iter()
-        .enumerate()
-        .map(|(index, waveform)| {
+        .map(|waveform| {
             let key = KeyContent::with_icon(&icons::wave(waveform), waveform_label(waveform));
-            PageItem::new(ItemId(format!("{WAVE_PREFIX}{index}")), key)
+            PageItem::new(ItemId(format!("{WAVE_PREFIX}{}", wave_name(waveform))), key)
         })
         .collect();
     PageContent::new(mouse.name.clone(), items)

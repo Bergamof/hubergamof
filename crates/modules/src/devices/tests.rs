@@ -618,15 +618,17 @@ async fn the_haptic_page_lists_every_waveform_and_plays_the_one_pressed() {
     assert_eq!(content.items.len(), HapticWaveform::ALL.len());
     assert!(content.items.iter().all(|item| item.key.image.is_some()));
     assert_eq!(
-        pages.press("haptics:demo-master", "wave:2").await,
+        pages
+            .press("haptics:demo-master", "wave:sharpCollision")
+            .await,
         Vec::new()
     );
     assert_eq!(
         pages.mice.played(),
-        [("demo-master".into(), HapticWaveform::ALL[2])]
+        [("demo-master".into(), HapticWaveform::SharpCollision)]
     );
     assert_eq!(
-        pages.press("haptics:demo-master", "wave:99").await,
+        pages.press("haptics:demo-master", "wave:unknown").await,
         Vec::new()
     );
     assert_eq!(
@@ -647,7 +649,7 @@ async fn only_a_mouse_that_vibrates_has_a_haptic_page() {
     pages.settle().await;
     assert!(pages.module.page(&page("haptics:demo-master")).is_none());
     assert_eq!(
-        pages.press("haptics:demo-master", "wave:0").await,
+        pages.press("haptics:demo-master", "wave:knock").await,
         Command::alert()
     );
 }
@@ -723,15 +725,7 @@ async fn the_anc_page_chooses_the_mode_and_shows_the_one_in_use() {
         .iter()
         .map(|item| item.id.0.as_str())
         .collect();
-    assert_eq!(
-        ids,
-        [
-            "mode:off",
-            "mode:noise-cancelling",
-            "mode:ambient",
-            "mode:wind-reduction"
-        ]
-    );
+    assert_eq!(ids, ["mode:off", "mode:noise-cancelling", "mode:ambient"]);
     assert_eq!(checked(&content), ["mode:noise-cancelling"]);
     assert_eq!(content.context_dial, ContextDial::none());
 
@@ -829,14 +823,14 @@ async fn the_equalizer_page_offers_the_presets_and_selects_the_one_in_use() {
     let mut pages = Pages::demo().await;
     let content = pages.content("equalizer");
     assert_eq!(content.items.len(), Preset::ALL.len());
-    assert_eq!(checked(&content), ["preset:0"]);
-    assert_eq!(pages.press("equalizer", "preset:4").await, Vec::new());
+    assert_eq!(checked(&content), ["preset:off"]);
+    assert_eq!(pages.press("equalizer", "preset:relaxed").await, Vec::new());
     pages.settle().await;
     assert_eq!(pages.headset.presets(), [Preset::Relaxed]);
-    assert_eq!(checked(&pages.content("equalizer")), ["preset:4"]);
+    assert_eq!(checked(&pages.content("equalizer")), ["preset:relaxed"]);
     // The preset in use again, an unknown one: nothing is asked.
-    assert_eq!(pages.press("equalizer", "preset:4").await, Vec::new());
-    assert_eq!(pages.press("equalizer", "preset:99").await, Vec::new());
+    assert_eq!(pages.press("equalizer", "preset:relaxed").await, Vec::new());
+    assert_eq!(pages.press("equalizer", "preset:unknown").await, Vec::new());
     assert_eq!(pages.headset.presets().len(), 1);
 }
 
@@ -858,8 +852,66 @@ async fn the_headphones_settings_report_a_link_that_is_not_open() {
         SimulatedMice::with(vec![]),
     )
     .await;
-    assert_eq!(pages.press("equalizer", "preset:1").await, Command::alert());
+    assert_eq!(
+        pages.press("equalizer", "preset:bright").await,
+        Command::alert()
+    );
     assert_eq!(pages.press("anc", "mode:ambient").await, Command::alert());
     assert_eq!(pages.headset.presets(), Vec::new());
     assert_eq!(pages.headset.opened(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_link_being_opened_or_closed_on_purpose_is_handled_by_the_press() {
+    for (link, opened, resumed) in [
+        (Link::Connecting, 0, 0),
+        (Link::Released, 0, 1),
+        (Link::Idle, 1, 0),
+    ] {
+        let mut pages = Pages::new(
+            SimulatedHeadset::with(headset(link, None)),
+            SimulatedMice::with(vec![]),
+        )
+        .await;
+        pages.press("devices", "headset").await;
+        assert_eq!(
+            (pages.headset.opened(), pages.headset.resumed()),
+            (opened, resumed),
+            "{link:?}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_keys_of_a_page_have_distinct_stable_ids() {
+    let pages = Pages::demo().await;
+    for id in ["haptics:demo-master", "equalizer"] {
+        let content = pages.content(id);
+        let mut ids: Vec<_> = content.items.iter().map(|item| item.id.0.clone()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), content.items.len(), "{id}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_headphones_leaving_and_coming_back_during_a_page_is_followed() {
+    let mut pages = Pages::demo().await;
+    pages.headset.say(None::<Headset>);
+    pages.settle().await;
+    assert!(pages.module.page(&page("anc")).is_none());
+    assert_eq!(pages.press("anc", "mode:off").await, Command::alert());
+    pages.headset.say(headset(
+        Link::Connected,
+        Some(ambient(Mode::NoiseCancelling, 4)),
+    ));
+    pages.settle().await;
+    assert_eq!(checked(&pages.content("anc")), ["mode:noise-cancelling"]);
+    pages.mice.say(vec![mouse("new", true, None)]);
+    pages.settle().await;
+    assert!(
+        keys(&pages.content("devices"))
+            .iter()
+            .any(|(id, ..)| id == "mouse:new")
+    );
 }

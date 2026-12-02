@@ -149,7 +149,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn it_lists_the_mice_of_the_hub_with_their_battery() {
         let (_dir, hub) = hub();
         let mice = HubMice::new();
@@ -185,7 +185,7 @@ mod tests {
         drop(registration);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn only_a_connected_mouse_that_vibrates_plays() {
         let (_dir, hub) = hub();
         let mice = HubMice::new();

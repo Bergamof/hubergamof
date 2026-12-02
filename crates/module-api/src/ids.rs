@@ -16,14 +16,17 @@ pub struct ModuleInstanceId(pub String);
 ///
 /// A kind that was renamed is read under its new name, so that what earlier
 /// versions stored (a key on a deck, a place in the radial menu, a mouse
-/// button) keeps working: see [`RENAMED_KINDS`].
+/// button) keeps working: see `RENAMED_KINDS`. This is an assumed exception to the open string: the
+/// built-in module that was renamed lives in this workspace, and a kind
+/// stored by earlier versions has to keep working in every document that
+/// holds one.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, type = "string"))]
 pub struct ModuleKind(pub String);
 
 /// The kinds earlier versions stored, with the kind that replaced them: the
 /// headphones module became the devices module.
-pub const RENAMED_KINDS: [(&str, &str); 1] = [("headphones", "devices")];
+const RENAMED_KINDS: [(&str, &str); 1] = [("headphones", "devices")];
 
 impl<'de> Deserialize<'de> for ModuleKind {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
