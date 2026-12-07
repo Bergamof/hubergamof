@@ -14,7 +14,7 @@ async-trait.workspace = true
 base64.workspace = true
 hubergamof-module-api.workspace = true
 # Docker Engine API over the local Unix socket only (`DOCKER_HOST=unix://…`).
-bollard = { version = "0.21.1", default-features = false, features = ["pipe"] }
+bollard = { version = "0.22.0", default-features = false, features = ["pipe"] }
 # Event stream of `bollard`, and running several container actions at once.
 futures-util.workspace = true
 serde.workspace = true
