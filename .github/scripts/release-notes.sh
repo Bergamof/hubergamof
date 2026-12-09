@@ -50,13 +50,38 @@ github_api() { # github_api <chemin sous le dépôt> <filtre jq>
 	gh api "repos/$repository/$1" --jq "$2" 2>/dev/null
 }
 
-# Lignes de la section « Note de version » d'une description de PR (entrée
-# standard) : puces retirées, commentaires HTML (consignes du modèle) ignorés,
-# section close au titre suivant, à un trait horizontal ou à une ligne `Closes #N`.
-extract_note() {
+# Commentaires HTML retirés (consignes du modèle de PR : ni note, ni issue
+# fermée), retours chariot aussi (descriptions écrites sous Windows).
+strip_comments() {
 	tr -d '\r' | awk '
-		/<!--/ { in_comment = 1 }
-		in_comment { if (/-->/) in_comment = 0; next }
+		{
+			rest = $0
+			kept = ""
+			while (rest != "") {
+				if (in_comment) {
+					end = index(rest, "-->")
+					if (!end) break
+					rest = substr(rest, end + 3)
+					in_comment = 0
+				} else {
+					start = index(rest, "<!--")
+					if (!start) { kept = kept rest; break }
+					kept = kept substr(rest, 1, start - 1)
+					rest = substr(rest, start + 4)
+					in_comment = 1
+				}
+			}
+			print kept
+		}
+	'
+}
+
+# Lignes de la section « Note de version » d'une description de PR sans
+# commentaires (entrée standard) : puces retirées, section close au titre
+# suivant, à un trait horizontal ou à une ligne `Closes #N` ; espaces resserrés
+# (place d'un commentaire retiré).
+extract_note() {
+	awk '
 		/^#+[[:space:]]/ { in_note = ($0 ~ /^##+[[:space:]]+Note de version[[:space:]]*$/); next }
 		/^[[:space:]]*(-{3,}|\*{3,}|_{3,})[[:space:]]*$/ { in_note = 0; next }
 		!in_note { next }
@@ -65,6 +90,7 @@ extract_note() {
 			sub(/^[[:space:]]*[-*][[:space:]]+/, "")
 			sub(/^[[:space:]]+/, "")
 			sub(/[[:space:]]+$/, "")
+			gsub(/[[:space:]][[:space:]]+/, " ")
 			if ($0 != "") print
 		}
 	'
@@ -119,7 +145,7 @@ classify() {
 	local note=()
 	subject="$(git log -1 --format=%s "$commit")"
 	body="$(git log -1 --format=%b "$commit")"
-	pr_body="$(pull_request_body "$subject")"
+	pr_body="$(pull_request_body "$subject" | strip_comments)"
 	mapfile -t note < <(extract_note <<<"$pr_body")
 	description="${subject% (#*)}"
 
