@@ -175,6 +175,8 @@ jobs:
     name: Publication
     needs: [gate, build, sign]
     runs-on: ubuntu-latest
+    # Un appel d'API bloqué ne retient pas le groupe « release » pendant des heures.
+    timeout-minutes: 15
     permissions:
       # Créer la release et le tag.
       contents: write
