@@ -29,6 +29,20 @@ Puis le niveau choisi (`--bump patch|minor|major`) s'applique s'il est plus haut
 
 Un sujet qui ne suit pas la convention ne déclenche aucun bump. Les titres de PR (fusion en squash) deviennent les sujets : les soigner.
 
+## Note de la release
+
+`.github/scripts/release-notes.sh`, écrite pour l'utilisateur, pas pour le développeur. Pour chaque commit depuis le dernier tag, la PR (`(#N)` du sujet) est lue par l'API GitHub (job `publish`, `pull-requests: read` et `issues: read`) :
+
+| Commit | Dans la note |
+|---|---|
+| `feat`, `fix`, `perf`, `!` | section Nouveautés, Corrections, Performances ou Changements incompatibles : les lignes de la section `## Note de version` de la PR, sinon le sujet du commit |
+| note « Aucune », ou `chore`, `ci`, `docs`, `refactor`, `test`… | seulement compté (« Et N changements techniques »), sauf s'il ferme une issue : section « Changements techniques liés à une issue » |
+| `Closes`/`Fixes`/`Resolves #N` dans la PR ou le commit | lien et titre de l'issue après l'entrée (une PR citée ainsi est ignorée) |
+
+Le dépôt est public et l'auteur d'une PR ou d'une issue peut la modifier après la fusion : seuls les textes d'un auteur de confiance (`author_association` `OWNER`, `MEMBER` ou `COLLABORATOR`) sont repris, et seulement la description de la PR fusionnée par ce commit (`merge_commit_sha`). Sinon : sujet du commit (relu à la fusion en squash) et lien de l'issue sans son titre. Les lignes de note qui casseraient la page (titre, citation, tableau, bloc de code) sont écartées ; `@` est suivi d'un U+2060 (invisible) pour ne notifier personne.
+
+Le modèle `.github/pull_request_template.md` ouvre chaque PR sur cette section : une puce par changement visible, en français, sans détail technique (« Casque : le niveau du son ambiant est conservé quand on change de mode. »), ou « Aucune ». Les consignes en commentaire HTML et ce qui suit un trait horizontal (`---`) sont ignorés. Une PR ou une issue illisible n'arrête pas la release : le sujet du commit sert, avec une annotation `::warning::` sur le run. Si **aucune** PR n'est lisible (jeton ou permission cassés), l'étape échoue avant de créer le tag.
+
 ## Livrables
 
 | Fichier | Cible |
@@ -91,4 +105,4 @@ make package-smoke    # installation puis retrait dans des conteneurs Ubuntu 24.
 - **Service activé pour tous les comptes** : voulu (« le paquet crée et démarre le service »), hypothèse du projet : poste mono-utilisateur, voir `docs/security.md`.
 - **Pistes écartées** (usage personnel, postes mono-utilisateur) : attestation de provenance des livrables (`actions/attest-build-provenance`, SHA à épingler ; indisponible sur dépôt privé sans Enterprise) ; `cargo deny`/`pnpm audit` rejoués dans `gate` ; ruleset GitHub protégeant les tags `v*` (réglage du dépôt, à faire à la main si besoin). À rouvrir si le dépôt devient public.
 - **Fait** : pnpm épinglé avec son empreinte sha512 (`packageManager` de `ui/package.json`), vérifiée par Corepack.
-- Les sujets de commit passent tels quels dans les notes, sauf `@nom` mis en code.
+- Notes de version des PR et titres d'issues (revue cerbere-le-paranoiaque) : repris seulement d'un auteur de confiance et de la PR fusionnée par le commit (hameçonnage par une description ou un titre modifié après la fusion, sur la page qui donne les commandes `sudo`) ; rien n'est évalué, mentions neutralisées. Piste écartée pour l'instant : écrire la note dans un job séparé sans `contents: write` (rien n'est évalué, le jeton ne sort que vers `gh`).

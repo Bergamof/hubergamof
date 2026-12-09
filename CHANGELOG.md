@@ -7,6 +7,10 @@ et le projet respecte le [versionnement sémantique](https://semver.org/lang/fr/
 
 ## [Non publié]
 
+### Modifié
+
+- Releases GitHub : la note parle des fonctionnalités ajoutées et corrigées, en français, d'après la section « Note de version » de chaque PR (nouveau modèle de PR) ; les changements techniques (dépendances, intégration continue, outillage) ne sont plus détaillés, seulement comptés, sauf s'ils ferment une issue, dont le lien et le titre sont donnés.
+
 ### Corrigé
 
 - Sécurité : `serde_json` passe de 1.0.154 à 1.0.157 (RUSTSEC-2026-0649, -0650 et -0659 : débordement de pile possible à la lecture d'un JSON malveillant, validation sautée de `RawValue`, message d'erreur non UTF-8) ; `serde`, `serde_core`, `serde_derive` et `pin-project-lite` quittent des versions retirées (yanked). `cargo deny` repasse au vert.
