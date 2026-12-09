@@ -54,8 +54,10 @@ hidden_count=0 pull_requests_expected=0 pull_requests_unread=0 pr_body=""
 
 warn() { echo "::warning::$*" >&2; }
 
+# Tout `@`, sans condition : la frontière de mot de GitHub (ASCII) ne suit pas
+# celle d'une classe [[:alnum:]] (locale) ; une adresse e-mail perd seulement son lien automatique.
 quiet_mentions() { # quiet_mentions <texte> : `@nom` ne notifie personne
-	sed -E "s/(^|[^[:alnum:]])@/\\1@$WORD_JOINER/g" <<<"$1"
+	printf '%s\n' "${1//@/@$WORD_JOINER}"
 }
 
 github_api() { # github_api <chemin sous le dépôt> <filtre jq> (erreur de gh gardée)
