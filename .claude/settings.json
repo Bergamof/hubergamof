@@ -1,0 +1,5 @@
+{
+  "disableClaudeAiConnectors": true,
+  "env": { "ENABLE_TOOL_SEARCH": "true" },
+  "plansDirectory": "docs/plans"
+}
