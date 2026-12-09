@@ -180,6 +180,9 @@ jobs:
       contents: write
       # Télécharger les paquets du job build.
       actions: read
+      # Lire la « Note de version » des PR et le titre des issues fermées (notes).
+      pull-requests: read
+      issues: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -194,6 +197,7 @@ jobs:
           gh run download "$GITHUB_RUN_ID" --name release-checksums --dir dist
       - name: Write the release notes
         env:
+          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.gate.outputs.version }}
           SHA: ${{ needs.gate.outputs.sha }}
           PREVIOUS_TAG: ${{ needs.gate.outputs.previous_tag }}

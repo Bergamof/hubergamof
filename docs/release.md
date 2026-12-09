@@ -29,6 +29,18 @@ Puis le niveau choisi (`--bump patch|minor|major`) s'applique s'il est plus haut
 
 Un sujet qui ne suit pas la convention ne déclenche aucun bump. Les titres de PR (fusion en squash) deviennent les sujets : les soigner.
 
+## Note de la release
+
+`.github/scripts/release-notes.sh`, écrite pour l'utilisateur, pas pour le développeur. Pour chaque commit depuis le dernier tag, la PR (`(#N)` du sujet) est lue par l'API GitHub (job `publish`, `pull-requests: read` et `issues: read`) :
+
+| Commit | Dans la note |
+|---|---|
+| `feat`, `fix`, `perf`, `!` | section Nouveautés, Corrections, Performances ou Changements incompatibles : les lignes de la section `## Note de version` de la PR, sinon le sujet du commit |
+| note « Aucune », ou `chore`, `ci`, `docs`, `refactor`, `test`… | seulement compté (« Et N changements techniques »), sauf s'il ferme une issue : section « Changements techniques liés à une issue » |
+| `Closes`/`Fixes`/`Resolves #N` dans la PR ou le commit | lien et titre de l'issue après l'entrée (une PR citée ainsi est ignorée) |
+
+Le modèle `.github/pull_request_template.md` ouvre chaque PR sur cette section : une puce par changement visible, en français, sans détail technique (« Casque : le niveau du son ambiant est conservé quand on change de mode. »), ou « Aucune ». Les consignes en commentaire HTML et ce qui suit un trait horizontal (`---`) sont ignorés. Une PR ou une issue illisible n'arrête pas la release : le sujet du commit sert, un avertissement est écrit dans le journal du job.
+
 ## Livrables
 
 | Fichier | Cible |
@@ -91,4 +103,4 @@ make package-smoke    # installation puis retrait dans des conteneurs Ubuntu 24.
 - **Service activé pour tous les comptes** : voulu (« le paquet crée et démarre le service »), hypothèse du projet : poste mono-utilisateur, voir `docs/security.md`.
 - **Pistes écartées** (usage personnel, postes mono-utilisateur) : attestation de provenance des livrables (`actions/attest-build-provenance`, SHA à épingler ; indisponible sur dépôt privé sans Enterprise) ; `cargo deny`/`pnpm audit` rejoués dans `gate` ; ruleset GitHub protégeant les tags `v*` (réglage du dépôt, à faire à la main si besoin). À rouvrir si le dépôt devient public.
 - **Fait** : pnpm épinglé avec son empreinte sha512 (`packageManager` de `ui/package.json`), vérifiée par Corepack.
-- Les sujets de commit passent tels quels dans les notes, sauf `@nom` mis en code.
+- Les notes de version des PR et les titres d'issues sont repris tels quels dans la note (texte de confiance limitée, rien n'est évalué), sauf `@nom` mis en code pour ne notifier personne.

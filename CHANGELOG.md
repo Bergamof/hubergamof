@@ -7,6 +7,10 @@ et le projet respecte le [versionnement sémantique](https://semver.org/lang/fr/
 
 ## [Non publié]
 
+### Modifié
+
+- Releases GitHub : la note parle des fonctionnalités ajoutées et corrigées, en français, d'après la section « Note de version » de chaque PR (nouveau modèle de PR) ; les changements techniques (dépendances, intégration continue, outillage) ne sont plus détaillés, seulement comptés, sauf s'ils ferment une issue, dont le lien et le titre sont donnés.
+
 ### Corrigé
 
 - Docker : sur la page d'un projet, la molette contextuelle ne reprend plus depuis un conteneur sélectionné puis sorti de l'écran par le défilement ; sans sélection visible, le premier cran choisit le premier (sens horaire) ou le dernier (sens inverse) conteneur affiché (#172).

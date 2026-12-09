@@ -146,6 +146,7 @@ GPL-3.0-or-later ; `crates/module-api` sous MPL-2.0. Toute dépendance doit êtr
 - Conventional Commits (anglais, impératif) ; branches `feat/…`, `fix/…`, `chore/…` depuis `main`.
 - Noms de branche parlants en kebab-case anglais : `claude/<type>/<sujet>` (ex. `claude/feat/docker-compose-file-names-icons`), sujet d'au moins deux mots ; sans préfixe `claude/` : `<type>/<sujet>` ; jamais `fix/bug`, `feat/update`, `wip`, `test` ni identifiant aléatoire. Préfixe imposé par l'outil (ex. `claude/`) conservé, suite parlante. Renommer si le périmètre change, avant push/PR.
 - **Renommage obligatoire** : la branche générée par l'outil (`claude/<adjectif>-<nom>-<hasard>`) est renommée (`git branch -m`) **avant le premier commit** de la tâche, puis poussée sous son nouveau nom (c'est une autorisation explicite d'Adrien, qui prime sur « pousser sur la branche désignée »). Appliqué par `make check-branch` (dans `make check`) et par une étape du job `lint` de la CI (`.github/scripts/check-branch-name.sh`).
+- Description de PR : modèle `.github/pull_request_template.md`, section `## Note de version` toujours remplie (une puce par changement visible, en français, pour l'utilisateur ; « Aucune » si purement technique) : c'est le texte de la note de release (`docs/release.md`) ; `Closes #N` pour une issue.
 - SemVer ; `CHANGELOG.md` (Keep a Changelog) à jour pour tout changement notable.
 - Avant chaque commit : nom de branche conforme (`make check-branch`), lint + tests au vert.
 
