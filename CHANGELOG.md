@@ -9,6 +9,8 @@ et le projet respecte le [versionnement sémantique](https://semver.org/lang/fr/
 
 ### Corrigé
 
+- Sécurité : `serde_json` passe de 1.0.154 à 1.0.157 (RUSTSEC-2026-0649, -0650 et -0659 : débordement de pile possible à la lecture d'un JSON malveillant, validation sautée de `RawValue`, message d'erreur non UTF-8) ; `serde`, `serde_core`, `serde_derive` et `pin-project-lite` quittent des versions retirées (yanked). `cargo deny` repasse au vert.
+- Image Docker : `libc6`/`libc-bin` (CVE-2026-136270) et `libssl3t64`/`openssl-provider-legacy` (CVE-2026-107494, CVE-2026-124709) sont mis à jour à la construction, comme `libzstd1` ; le contrôle Trivy échouait sur `main`.
 - Docker : sur la page d'un projet, la molette contextuelle ne reprend plus depuis un conteneur sélectionné puis sorti de l'écran par le défilement ; sans sélection visible, le premier cran choisit le premier (sens horaire) ou le dernier (sens inverse) conteneur affiché (#172).
 
 ### Ajouté
