@@ -172,18 +172,19 @@ impl DockerBackend for DockerEngine {
 
     async fn container(&self, id: &str, action: ContainerAction) -> Result<(), DockerError> {
         let client = self.client().await?;
+        // Each action answers its own result type: only success matters here.
         let result = match action {
-            ContainerAction::Start => client.start_container(id, None).await,
+            ContainerAction::Start => client.start_container(id, None).await.map(drop),
             ContainerAction::Stop => {
                 // The container's own stop timeout.
                 let options = StopContainerOptions::default();
-                client.stop_container(id, Some(options)).await
+                client.stop_container(id, Some(options)).await.map(drop)
             }
-            ContainerAction::Restart => client.restart_container(id, None).await,
+            ContainerAction::Restart => client.restart_container(id, None).await.map(drop),
             ContainerAction::Remove => {
                 // Never forced: a running container is refused.
                 let options = RemoveContainerOptions::default();
-                client.remove_container(id, Some(options)).await
+                client.remove_container(id, Some(options)).await.map(drop)
             }
         };
         result.map_err(|error| api(&format!("{action:?} container {id}"), error))
@@ -283,7 +284,7 @@ fn status_of(state: StateEnum) -> ContainerStatus {
         StateEnum::PAUSED => ContainerStatus::Paused,
         StateEnum::RESTARTING => ContainerStatus::Restarting,
         StateEnum::REMOVING => ContainerStatus::Removing,
-        StateEnum::EXITED => ContainerStatus::Exited,
+        StateEnum::EXITED | StateEnum::STOPPED => ContainerStatus::Exited,
         StateEnum::DEAD => ContainerStatus::Dead,
         StateEnum::STOPPING => ContainerStatus::Stopping,
         StateEnum::EMPTY => ContainerStatus::Unknown,
@@ -657,6 +658,7 @@ mod tests {
     #[test]
     fn statuses_map_one_to_one() {
         assert_eq!(status_of(StateEnum::EXITED), ContainerStatus::Exited);
+        assert_eq!(status_of(StateEnum::STOPPED), ContainerStatus::Exited);
         assert_eq!(
             status_of(StateEnum::RESTARTING),
             ContainerStatus::Restarting

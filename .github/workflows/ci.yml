@@ -98,7 +98,7 @@ jobs:
           make test-scripts
       - name: Install zizmor
         if: ${{ !cancelled() }}
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: zizmor@${{ env.ZIZMOR_VERSION }}
       - name: Workflows (zizmor)
@@ -142,7 +142,7 @@ jobs:
           cache-key: coverage
       - uses: ./.github/actions/setup-ui
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-llvm-cov@${{ env.CARGO_LLVM_COV_VERSION }}
       # Composants Svelte testés dans un vrai Chromium (mode navigateur de Vitest).
@@ -413,7 +413,7 @@ jobs:
         with:
           install: "false"
       - name: Install cargo-deny
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-deny@0.20
 

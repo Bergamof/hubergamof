@@ -9,6 +9,7 @@ et le projet respecte le [versionnement sémantique](https://semver.org/lang/fr/
 
 ### Modifié
 
+- Dépendances : `bollard` 0.22 (un conteneur que Docker dit « stopped » s'affiche arrêté au lieu d'inconnu), `jiff`, `lru`, outils de l'interface (Svelte, SvelteKit, Vite, Vitest, ESLint…), images de base Docker et action `taiki-e/install-action` ; l'exception d'audit npm sur `picomatch` (avis retiré par GitHub) et la surcharge de `ws` (exigée désormais par Vitest lui-même) sont supprimées.
 - Releases GitHub : la note parle des fonctionnalités ajoutées et corrigées, en français, d'après la section « Note de version » de chaque PR (nouveau modèle de PR) ; les changements techniques (dépendances, intégration continue, outillage) ne sont plus détaillés, seulement comptés, sauf s'ils ferment une issue, dont le lien et le titre sont donnés.
 
 ### Corrigé
