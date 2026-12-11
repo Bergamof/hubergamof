@@ -27,6 +27,8 @@ pub enum UpdateStatus {
         version: String,
         /// Release notes page.
         notes_url: String,
+        /// Installers of the release, the one fitting this system first.
+        downloads: Vec<PackageDownload>,
         /// When the check was made (seconds since the Unix epoch).
         checked_at: u64,
     },
@@ -57,7 +59,35 @@ pub enum UpdateStatus {
         version: String,
         /// Short description of the failure.
         message: String,
+        /// Installers to fetch by hand instead.
+        downloads: Vec<PackageDownload>,
     },
+}
+
+/// Kind of release package.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum PackageKind {
+    /// Debian, Ubuntu (`.deb`).
+    Deb,
+    /// Arch, Manjaro (`.pkg.tar.zst`).
+    Pacman,
+}
+
+/// An installer attached to a release, offered as a download link.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PackageDownload {
+    /// Kind of package.
+    pub kind: PackageKind,
+    /// File name of the package.
+    pub file_name: String,
+    /// Link to the file, on the project's releases.
+    pub url: String,
+    /// Whether it is the package of the system the manager runs on.
+    pub recommended: bool,
 }
 
 /// Whether this manager can install a newer release by itself.

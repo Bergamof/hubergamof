@@ -40,7 +40,12 @@ describe('HomePage', () => {
 		const { connection, deck } = manager();
 		connection.receive({
 			type: 'updateStatus',
-			status: { type: 'available', version: '1.5.0', notesUrl: 'https://example.org' }
+			status: {
+				type: 'available',
+				version: '1.5.0',
+				notesUrl: 'https://example.org',
+				downloads: []
+			}
 		} as never);
 		await render(ManagerHarness, { deck, page: HomePage });
 		await expect.element(page.getByText(/Version 1\.5\.0 disponible/)).toBeVisible();

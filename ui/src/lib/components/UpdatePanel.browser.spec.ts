@@ -8,8 +8,21 @@ const AVAILABLE: UpdateStatus = {
 	type: 'available',
 	version: '1.2.0',
 	notesUrl: 'https://example.org/notes',
+	downloads: [],
 	checkedAt: 1_700_000_000
 };
+const DEB = {
+	kind: 'deb',
+	fileName: 'hubergamof_1.2.0_amd64.deb',
+	url: 'https://github.com/Bergamof/hubergamof/releases/download/v1.2.0/hubergamof_1.2.0_amd64.deb',
+	recommended: false
+} as const;
+const PACMAN = {
+	kind: 'pacman',
+	fileName: 'hubergamof-1.2.0-1-x86_64.pkg.tar.zst',
+	url: 'https://github.com/Bergamof/hubergamof/releases/download/v1.2.0/hubergamof-1.2.0-1-x86_64.pkg.tar.zst',
+	recommended: false
+} as const;
 const CAN_INSTALL: UpdateSettings = {
 	autoInstall: false,
 	checkDaily: true,
@@ -45,6 +58,61 @@ describe('UpdatePanel', () => {
 		await expect.element(link).toHaveAttribute('href', 'https://example.org/notes');
 		await expect.element(link).toHaveAttribute('target', '_blank');
 		await expect.element(link).toHaveAttribute('rel', 'noopener noreferrer');
+	});
+
+	it('links the installer of this system directly', async () => {
+		await render(
+			UpdatePanel,
+			props({
+				status: { ...AVAILABLE, downloads: [{ ...DEB, recommended: true }, PACMAN] } as UpdateStatus
+			})
+		);
+		const link = page.getByRole('link', { name: 'Télécharger l’installeur (.deb)' });
+		await expect.element(link).toHaveAttribute('href', DEB.url);
+		await expect.element(link).toHaveAttribute('download', DEB.fileName);
+		expect(document.querySelectorAll('a[download]')).toHaveLength(1);
+	});
+
+	it('offers every installer, named by system, when none is this system’s', async () => {
+		await render(
+			UpdatePanel,
+			props({ status: { ...AVAILABLE, downloads: [DEB, PACMAN] } as UpdateStatus })
+		);
+		await expect.element(page.getByRole('link', { name: 'Ubuntu, Debian (.deb)' })).toBeVisible();
+		await expect
+			.element(page.getByRole('link', { name: 'Manjaro, Arch (.pkg.tar.zst)' }))
+			.toBeVisible();
+	});
+
+	it('keeps the installer link when installing failed, and drops non-https ones', async () => {
+		await render(
+			UpdatePanel,
+			props({
+				status: {
+					type: 'installFailed',
+					version: '1.2.0',
+					message: 'signature mismatch',
+					downloads: [{ ...DEB, recommended: true }]
+				} as UpdateStatus
+			})
+		);
+		await expect
+			.element(page.getByRole('link', { name: 'Télécharger l’installeur (.deb)' }))
+			.toHaveAttribute('href', DEB.url);
+	});
+
+	it('does not link an installer that is not https', async () => {
+		await render(
+			UpdatePanel,
+			props({
+				status: {
+					...AVAILABLE,
+					downloads: [{ ...DEB, url: 'javascript:alert(1)', recommended: true }]
+				} as UpdateStatus
+			})
+		);
+		await expect.element(page.getByText('Version 1.2.0 disponible.')).toBeVisible();
+		expect(document.querySelectorAll('a')).toHaveLength(1); // the notes only
 	});
 
 	it('offers no link for anything but https', async () => {
@@ -129,7 +197,12 @@ describe('UpdatePanel', () => {
 		await render(
 			UpdatePanel,
 			props({
-				status: { type: 'installFailed', version: '1.2.0', message: 'signature mismatch' },
+				status: {
+					type: 'installFailed',
+					version: '1.2.0',
+					message: 'signature mismatch',
+					downloads: []
+				},
 				oninstall
 			})
 		);

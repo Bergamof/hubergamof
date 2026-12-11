@@ -9,8 +9,8 @@ use hubergamof_protocol::{
     GitConfig, GitCredentialHelper, GitSystemEntry, HapticEventDescriptor, HapticWaveform,
     HeadsetBattery, HeadsetInfo, HeadsetLink, HeadsetState, ImageSize, InstallSupport, KeyState,
     KeyView, LiveState, ModuleCapabilities, ModuleDescriptor, ModuleInstance, MouseProblem,
-    PageView, RadialActionDescriptor, ServerMessage, SettingField, SettingKind, SshConfig, SshHost,
-    SshSystemHost, StripConfig, UpdateSettings, UpdateStatus,
+    PackageDownload, PackageKind, PageView, RadialActionDescriptor, ServerMessage, SettingField,
+    SettingKind, SshConfig, SshHost, SshSystemHost, StripConfig, UpdateSettings, UpdateStatus,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -342,8 +342,14 @@ fn server_install_progress_statuses() {
             UpdateStatus::InstallFailed {
                 version: "1.2.0".into(),
                 message: "signature mismatch".into(),
+                downloads: Vec::new(),
             },
-            json!({ "type": "installFailed", "version": "1.2.0", "message": "signature mismatch" }),
+            json!({
+                "type": "installFailed",
+                "version": "1.2.0",
+                "message": "signature mismatch",
+                "downloads": []
+            }),
         ),
     ] {
         assert_wire_format(&status, &expected);
@@ -357,6 +363,12 @@ fn server_update_status() {
             status: UpdateStatus::Available {
                 version: "1.2.0".into(),
                 notes_url: "https://example.org/notes".into(),
+                downloads: vec![PackageDownload {
+                    kind: PackageKind::Deb,
+                    file_name: "hubergamof_1.2.0_amd64.deb".into(),
+                    url: "https://example.org/hubergamof_1.2.0_amd64.deb".into(),
+                    recommended: true,
+                }],
                 checked_at: 1_700_000_000,
             },
         },
@@ -366,6 +378,12 @@ fn server_update_status() {
                 "type": "available",
                 "version": "1.2.0",
                 "notesUrl": "https://example.org/notes",
+                "downloads": [{
+                    "kind": "deb",
+                    "fileName": "hubergamof_1.2.0_amd64.deb",
+                    "url": "https://example.org/hubergamof_1.2.0_amd64.deb",
+                    "recommended": true
+                }],
                 "checkedAt": 1_700_000_000_u64
             }
         }),

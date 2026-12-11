@@ -2,6 +2,9 @@
 
 use std::process::{Command, Stdio};
 
+use hubergamof_protocol::{PackageDownload, PackageKind};
+
+use super::source::ReleaseInfo;
 use super::version::Version;
 
 /// Name of the file listing the SHA-256 of every release package.
@@ -31,6 +34,18 @@ pub enum PackageFormat {
 }
 
 impl PackageFormat {
+    /// Every format the releases ship.
+    pub const ALL: [Self; 2] = [Self::Deb, Self::Pacman];
+
+    /// The same format, as the interface names it.
+    #[must_use]
+    pub fn kind(self) -> PackageKind {
+        match self {
+            Self::Deb => PackageKind::Deb,
+            Self::Pacman => PackageKind::Pacman,
+        }
+    }
+
     /// File name of the release package of `version`.
     #[must_use]
     pub fn file_name(self, version: Version) -> String {
@@ -65,6 +80,35 @@ impl PackageFormat {
         // never produces (a leading `v`).
         (self.file_name(version) == file_name).then_some(version)
     }
+}
+
+/// The installers of `release` to offer as download links, the one of the
+/// `installed` format first. Only the file a build of that exact version would
+/// have is looked for, so nothing else attached to a release becomes a link.
+#[must_use]
+pub fn downloads_for(
+    release: &ReleaseInfo,
+    installed: Option<PackageFormat>,
+) -> Vec<PackageDownload> {
+    let mut downloads: Vec<PackageDownload> = PackageFormat::ALL
+        .into_iter()
+        .filter_map(|format| {
+            let file_name = format.file_name(release.version);
+            let asset = release
+                .assets
+                .iter()
+                .find(|asset| asset.name == file_name)?;
+            Some(PackageDownload {
+                kind: format.kind(),
+                file_name,
+                url: asset.url.clone(),
+                recommended: installed == Some(format),
+            })
+        })
+        .collect();
+    // Stable: the formats keep their order, the recommended one moves up.
+    downloads.sort_by_key(|download| !download.recommended);
+    downloads
 }
 
 /// What the system's package managers are asked.
@@ -105,6 +149,59 @@ mod tests {
     use super::*;
 
     const VERSION: Version = Version::new(1, 4, 2);
+
+    fn asset(name: &str) -> crate::update::source::ReleaseAsset {
+        crate::update::source::ReleaseAsset {
+            name: name.to_owned(),
+            url: format!("https://github.com/Bergamof/hubergamof/releases/download/v1.4.2/{name}"),
+        }
+    }
+
+    fn release(names: &[&str]) -> ReleaseInfo {
+        ReleaseInfo {
+            version: VERSION,
+            notes_url: String::new(),
+            assets: names.iter().map(|name| asset(name)).collect(),
+        }
+    }
+
+    #[test]
+    fn the_installed_format_comes_first_and_is_recommended() {
+        let release = release(&[
+            "hubergamof_1.4.2_amd64.deb",
+            "hubergamof-1.4.2-1-x86_64.pkg.tar.zst",
+        ]);
+        let downloads = downloads_for(&release, Some(PackageFormat::Pacman));
+        let order: Vec<_> = downloads.iter().map(|d| (d.kind, d.recommended)).collect();
+        assert_eq!(
+            order,
+            [(PackageKind::Pacman, true), (PackageKind::Deb, false)]
+        );
+        assert_eq!(
+            downloads[0].file_name,
+            "hubergamof-1.4.2-1-x86_64.pkg.tar.zst"
+        );
+    }
+
+    #[test]
+    fn without_a_known_format_nothing_is_recommended() {
+        let release = release(&["hubergamof_1.4.2_amd64.deb"]);
+        let downloads = downloads_for(&release, None);
+        assert_eq!(downloads.len(), 1);
+        assert!(!downloads[0].recommended);
+    }
+
+    #[test]
+    fn only_the_packages_of_that_exact_version_are_offered() {
+        let release = release(&[
+            "SHA256SUMS",
+            "hubergamof_1.4.1_amd64.deb",
+            "../hubergamof_1.4.2_amd64.deb",
+            "evil.deb",
+        ]);
+        let downloads = downloads_for(&release, Some(PackageFormat::Deb));
+        assert_eq!(downloads.len(), 0, "{downloads:?}");
+    }
 
     #[test]
     fn names_follow_the_release_artifacts() {

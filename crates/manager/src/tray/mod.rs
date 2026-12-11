@@ -432,6 +432,7 @@ mod tests {
             )),
             current: crate::update::Version::new(1, 0, 0),
             first_delay: Duration::ZERO,
+            package_format: None,
             now: || 0,
         };
         let (updates, _task) = crate::update::start(parts, stopping);
