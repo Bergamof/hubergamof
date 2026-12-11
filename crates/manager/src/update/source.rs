@@ -8,6 +8,7 @@ use reqwest::{Client, StatusCode};
 use serde::Deserialize;
 use thiserror::Error;
 
+use super::package::PackageFormat;
 use super::version::{ParseVersionError, Version};
 
 /// Public repository publishing the releases.
@@ -253,7 +254,16 @@ impl SimulatedReleases {
             answer: Ok(ReleaseInfo {
                 version,
                 notes_url: format!("{NOTES_URL_PREFIX}latest"),
-                assets: Vec::new(),
+                assets: PackageFormat::ALL
+                    .into_iter()
+                    .map(|format| {
+                        let name = format.file_name(version);
+                        ReleaseAsset {
+                            url: format!("{ASSET_URL_PREFIX}v{version}/{name}"),
+                            name,
+                        }
+                    })
+                    .collect(),
             }),
         }
     }

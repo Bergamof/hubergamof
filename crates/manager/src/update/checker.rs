@@ -16,6 +16,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use super::installer::{InstallStage, Installer};
+use super::package::{PackageFormat, downloads_for};
 use super::policy::{PolicyStore, UpdatePolicy};
 use super::source::{ReleaseInfo, ReleaseSource};
 use super::version::Version;
@@ -140,6 +141,8 @@ pub struct UpdateParts {
     pub current: Version,
     /// Delay before the first check.
     pub first_delay: Duration,
+    /// Format of the installed package, whose installer is offered first.
+    pub package_format: Option<PackageFormat>,
     /// What time it is, in seconds since the Unix epoch ([`system_seconds`]).
     pub now: fn() -> u64,
 }
@@ -230,6 +233,7 @@ impl Service {
                 self.handle.status.send_replace(UpdateStatus::Available {
                     version: release.version.to_string(),
                     notes_url: release.notes_url.clone(),
+                    downloads: downloads_for(&release, self.parts.package_format),
                     checked_at,
                 });
                 self.found = Some(release);
@@ -320,6 +324,7 @@ impl Service {
                     .send_replace(UpdateStatus::InstallFailed {
                         version,
                         message: error.public_message(),
+                        downloads: downloads_for(release, self.parts.package_format),
                     });
             }
         }
@@ -344,6 +349,25 @@ mod tests {
         text.parse().unwrap()
     }
 
+    /// The links the simulated source gives for `latest`, none recommended.
+    fn offered(latest: &str) -> Vec<hubergamof_protocol::PackageDownload> {
+        let release = ReleaseInfo {
+            version: version(latest),
+            notes_url: String::new(),
+            assets: PackageFormat::ALL
+                .into_iter()
+                .map(|format| crate::update::source::ReleaseAsset {
+                    name: format.file_name(version(latest)),
+                    url: format!(
+                        "https://github.com/Bergamof/hubergamof/releases/download/v{latest}/{}",
+                        format.file_name(version(latest))
+                    ),
+                })
+                .collect(),
+        };
+        downloads_for(&release, None)
+    }
+
     fn parts(
         source: Arc<dyn ReleaseSource>,
         installer: Arc<dyn Installer>,
@@ -355,6 +379,7 @@ mod tests {
             policy,
             current: version("1.0.0"),
             first_delay: FIRST_CHECK_DELAY,
+            package_format: None,
             now: || CHECKED_AT,
         }
     }
@@ -415,8 +440,30 @@ mod tests {
             UpdateStatus::Available {
                 version: "1.1.0".into(),
                 notes_url: "https://github.com/Bergamof/hubergamof/releases/latest".into(),
+                downloads: offered("1.1.0"),
                 checked_at: CHECKED_AT,
             }
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_installer_of_this_system_is_offered_first() {
+        let mut parts = checking_only("1.1.0");
+        parts.package_format = Some(PackageFormat::Pacman);
+        let (handle, _stop, _task) = started(parts);
+        let UpdateStatus::Available { downloads, .. } = next_settled(&handle).await else {
+            panic!("a newer release is announced");
+        };
+        let kinds: Vec<_> = downloads
+            .iter()
+            .map(|download| (download.kind, download.recommended))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                (hubergamof_protocol::PackageKind::Pacman, true),
+                (hubergamof_protocol::PackageKind::Deb, false)
+            ]
         );
     }
 
@@ -697,7 +744,8 @@ mod tests {
             failed,
             UpdateStatus::InstallFailed {
                 version: "1.1.0".into(),
-                message: "signature mismatch".into()
+                message: "signature mismatch".into(),
+                downloads: offered("1.1.0"),
             }
         );
         // The next daily check finds the same release: it is not tried again.
@@ -729,7 +777,8 @@ mod tests {
             failed,
             UpdateStatus::InstallFailed {
                 version: "1.1.0".into(),
-                message: InstallError::Unsupported.public_message()
+                message: InstallError::Unsupported.public_message(),
+                downloads: offered("1.1.0"),
             }
         );
     }

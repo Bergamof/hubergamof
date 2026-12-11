@@ -1192,6 +1192,7 @@ async fn server_with_updates(auto_install: bool) -> (Running, watch::Sender<bool
         })),
         current: Version::new(1, 0, 0),
         first_delay: Duration::from_secs(3600),
+        package_format: None,
         now: || 1_700_000_000,
     };
     let (updates, _task) = update::start(parts, stopping);

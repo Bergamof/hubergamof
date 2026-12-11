@@ -54,8 +54,9 @@ use hubergamof_manager::teams_extension::{self, Browser, Locations};
 use hubergamof_manager::tray::{TrayIcon, quit_on};
 use hubergamof_manager::update::{
     self, Downloader, FIRST_CHECK_DELAY, FilePolicyStore, GithubReleases, Installed, Installer,
-    MemoryPolicyStore, PackageInstaller, SimulatedInstaller, SimulatedReleases, SocketChannel,
-    SystemPackages, UnsupportedInstaller, UpdateHandle, UpdateParts, UpdatePolicy, Version, wire,
+    MemoryPolicyStore, PackageFormat, PackageInstaller, SimulatedInstaller, SimulatedReleases,
+    SocketChannel, SystemPackages, UnsupportedInstaller, UpdateHandle, UpdateParts, UpdatePolicy,
+    Version, wire,
 };
 use hubergamof_modules::devices::NoHeadset;
 use hubergamof_modules::teams;
@@ -1077,6 +1078,7 @@ fn demo_update_parts(current: Version) -> UpdateParts {
         })),
         current,
         first_delay: Duration::ZERO,
+        package_format: Some(PackageFormat::Deb),
         now: update::system_seconds,
     }
 }
@@ -1091,6 +1093,7 @@ fn system_update_parts(
         policy: Arc::new(FilePolicyStore::in_dir(config_dir)),
         current,
         first_delay: FIRST_CHECK_DELAY,
+        package_format: Installed.installed_format(),
         now: update::system_seconds,
     })
 }

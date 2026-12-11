@@ -337,6 +337,7 @@ describe('configuration updates', () => {
 				type: 'available',
 				version: '1.1.0',
 				notesUrl: 'https://example.org/n',
+				downloads: [],
 				checkedAt: 1_700_000_000
 			}
 		});

@@ -88,7 +88,7 @@ pub use ssh::{
     is_valid_ssh_host_name, is_valid_ssh_identity_file, is_valid_ssh_option_key,
     is_valid_ssh_option_value, is_valid_ssh_proxy_jump, is_valid_ssh_user,
 };
-pub use update::{InstallSupport, UpdateSettings, UpdateStatus};
+pub use update::{InstallSupport, PackageDownload, PackageKind, UpdateSettings, UpdateStatus};
 
 // Defined in the MPL-2.0 module API so that modules do not link GPL code;
 // re-exported here because they are part of the wire contract.

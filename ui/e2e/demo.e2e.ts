@@ -84,6 +84,10 @@ test('annonce une version plus récente puis simule son installation', async ({ 
 	await goTo(page, 'Mises à jour');
 	// `--demo` announces a fake release, without network, and installs it only on request.
 	await expect(page.getByText('Version 999.0.0 disponible.')).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Télécharger l’installeur (.deb)' })).toHaveAttribute(
+		'href',
+		/\/releases\/download\/v999\.0\.0\/hubergamof_999\.0\.0_amd64\.deb$/
+	);
 	const notes = page.getByRole('link', { name: /Notes de version/ });
 	await expect(notes).toHaveAttribute('href', /^https:\/\//);
 	await expect(notes).toHaveAttribute('rel', 'noopener noreferrer');

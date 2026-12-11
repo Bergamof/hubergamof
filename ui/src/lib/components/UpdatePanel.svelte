@@ -6,7 +6,7 @@ The release notes open in a new tab.
 -->
 <script lang="ts">
 	import type { UpdateSettings, UpdateStatus } from '#lib/generated/index.js';
-	import { checkedLabel } from '#lib/deck/update-labels.js';
+	import { checkedLabel, downloadLabel, offeredDownloads } from '#lib/deck/update-labels.js';
 
 	interface Props {
 		/** Running version, unknown until the manager greets the interface. */
@@ -73,6 +73,12 @@ The release notes open in a new tab.
 		status.type === 'available' && status.notesUrl.startsWith('https://')
 			? status.notesUrl
 			: undefined
+	);
+	/** Installers to fetch by hand: with a new release, and as a fallback when installing failed. */
+	const downloads = $derived(
+		status.type === 'available' || status.type === 'installFailed'
+			? offeredDownloads(status.downloads)
+			: []
 	);
 	/** Something is under way: neither button does anything meanwhile. */
 	const busy = $derived(
@@ -141,6 +147,19 @@ The release notes open in a new tab.
 			{/if}
 		</p>
 		<div class="flex flex-wrap gap-2">
+			{#each downloads as download (download.fileName)}
+				<!-- External https link (checked by the manager), not a route of this app. -->
+				<!-- eslint-disable svelte/no-navigation-without-resolve -->
+				<a
+					href={download.url}
+					download={download.fileName}
+					rel="noopener noreferrer"
+					class={canInstall ? 'secondary-button' : 'primary-button'}
+				>
+					{downloadLabel(download, downloads.length === 1)}
+				</a>
+				<!-- eslint-enable svelte/no-navigation-without-resolve -->
+			{/each}
 			{#if installable}
 				<!-- `aria-disabled`, not `disabled`: the button keeps the focus while it works. -->
 				<button

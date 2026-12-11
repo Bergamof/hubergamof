@@ -18,7 +18,9 @@ pub use installer::{
     Downloader, InstallError, InstallStage, Installer, PackageInstaller, SimulatedInstaller,
     SocketChannel, UnsupportedInstaller, UpdateChannel,
 };
-pub use package::{CHECKSUMS_FILE, Installed, PackageFormat, SIGNATURE_FILE, SystemPackages};
+pub use package::{
+    CHECKSUMS_FILE, Installed, PackageFormat, SIGNATURE_FILE, SystemPackages, downloads_for,
+};
 pub use policy::{FilePolicyStore, MemoryPolicyStore, POLICY_FILE, PolicyStore, UpdatePolicy};
 pub use signature::{ReleaseKey, SignatureError};
 pub use source::{
