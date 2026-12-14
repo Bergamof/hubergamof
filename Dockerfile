@@ -15,7 +15,7 @@
 # L'interface est alors sur http://127.0.0.1:7878/ (ou le port choisi).
 
 # --------------------------------------------------------------------------- UI
-FROM node:24-trixie-slim@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143 AS ui
+FROM node:24-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7 AS ui
 
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
     CI=true
