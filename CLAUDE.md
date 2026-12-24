@@ -4,7 +4,7 @@ Gestionnaire de Stream Deck (cible : Stream Deck+, toute la gamme par conception
 
 ## Stack
 - Gestionnaire : Rust 1.99.1 (édition 2024), tokio, axum (HTTP + WebSocket), `elgato-streamdeck` (+ `hidapi`), `reqwest` (rustls ; mises à jour), `ed25519-dalek` (vérification de la signature des releases), tray SNI/dbusmenu maison sur `zbus` 6, `zbus` (D-Bus), `bollard` (Docker), `image` + `resvg`, `zip` (Deflate seul, export), `rust-embed`, `ts-rs`.
-- Interface : SvelteKit 3.1 (`adapter-static`), Svelte 5.57, Vite 8, Tailwind 4.3 (polices embarquées `@fontsource-variable/*`), TypeScript 6 (TS 7 exclu par svelte-check/typescript-eslint), pnpm 12.16 (Corepack), Node 24 LTS ; ESLint 10 + Prettier 3, Vitest 5 (+ mode navigateur, couverture v8), Playwright 1.65 (planchers de couverture UI : lignes 86, fonctions 85, branches 77, instructions 89).
+- Interface : SvelteKit 3.5 (`adapter-static`), Svelte 5.61, Vite 8, Tailwind 4.3 (polices embarquées `@fontsource-variable/*`), TypeScript 6 (TS 7 exclu par svelte-check/typescript-eslint), pnpm 12.16 (Corepack), Node 24 LTS ; ESLint 10 + Prettier 3, Vitest 5 (+ mode navigateur, couverture v8), Playwright 1.66 (planchers de couverture UI : lignes 86, fonctions 85, branches 77, instructions 89).
 - Persistance : fichiers JSON par appareil (`config/devices/<serial>/`), pas de base de données.
 - Déploiement : un seul binaire `hubergamof` (UI embarquée), service utilisateur systemd + règle udev.
 
@@ -114,7 +114,7 @@ Détail (Docker, notifications animées, Painter, tests du moteur, zbus, Teams�
 - Souris : le détournement d'un bouton est temporaire et le laisse mort tant qu'on ne le rend pas (`MouseLink::release_buttons` au démarrage, à l'arrêt, à la reconnexion) ; Solaar, logiops et Options+ se disputent les mêmes détournements : ne pas les lancer en même temps (`--no-mice` pour garder Solaar) ; les écritures HID++ sont validées sur le matériel ; la force haptique est persistante (survit à l'extinction, `docs/mouse-hidpp.md`).
 - Une seule application peut tenir l'appareil : StreamController entre en conflit. Ne pas activer de feature de backend `hidapi` (deux backends font paniquer le build).
 - Interface verrouillée : ordinateur verrouillé, le serveur refuse tout message qui agit (`acts`) et les routes de transfert et de sauvegarde (423) ; `ServerContext::screen_lock`. Un nouveau message du contrat qui agit est refusé par défaut : ne l'exclure de `acts` que s'il se contente de suivre.
-- Session cloud : `apt-get install libudev-dev` (après `apt-get update`), Node 24 requis par pnpm 12 (tarball nodejs.org + `corepack enable --install-directory`), Playwright 1.65 attend `chromium*-1254` et `chromium_headless_shell-1254` (liens symboliques vers la version préinstallée de `/opt/pw-browsers`).
+- Session cloud : `apt-get install libudev-dev` (après `apt-get update`), Node 24 requis par pnpm 12 (tarball nodejs.org + `corepack enable --install-directory`), Playwright 1.66 attend `chromium*-1259` et `chromium_headless_shell-1259` (liens symboliques vers la version préinstallée de `/opt/pw-browsers`).
 - Requêtes vers des API publiques : User-Agent générique, jamais d'information personnelle.
 
 ## État du projet
