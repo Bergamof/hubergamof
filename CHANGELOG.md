@@ -9,11 +9,13 @@ et le projet respecte le [versionnement sémantique](https://semver.org/lang/fr/
 
 ### Modifié
 
+- Dépendances : `tokio` 1.55, `zbus` 6.8, Svelte 5.61, SvelteKit 3.5, Vite 8.4.3, Playwright 1.66, ESLint 10.17 et le reste des outils de l’interface, image d’exécution Debian, actions `actions/setup-node` et `taiki-e/install-action`.
 - Dépendances : `bollard` 0.22 (un conteneur que Docker dit « stopped » s'affiche arrêté au lieu d'inconnu), `jiff`, `lru`, outils de l'interface (Svelte, SvelteKit, Vite, Vitest, ESLint…), images de base Docker et action `taiki-e/install-action` ; l'exception d'audit npm sur `picomatch` (avis retiré par GitHub) et la surcharge de `ws` (exigée désormais par Vitest lui-même) sont supprimées.
 - Releases GitHub : la note parle des fonctionnalités ajoutées et corrigées, en français, d'après la section « Note de version » de chaque PR (nouveau modèle de PR) ; les changements techniques (dépendances, intégration continue, outillage) ne sont plus détaillés, seulement comptés, sauf s'ils ferment une issue, dont le lien et le titre sont donnés.
 
 ### Corrigé
 
+- Image Docker : `passwd`/`login.defs` (CVE-2026-150246) sont mis à jour à la construction ; le contrôle Trivy échouait sur `main`.
 - Sécurité : `serde_json` passe de 1.0.154 à 1.0.157 (RUSTSEC-2026-0649, -0650 et -0659 : débordement de pile possible à la lecture d'un JSON malveillant, validation sautée de `RawValue`, message d'erreur non UTF-8) ; `serde`, `serde_core`, `serde_derive` et `pin-project-lite` quittent des versions retirées (yanked). `cargo deny` repasse au vert.
 - Image Docker : `libc6`/`libc-bin` (CVE-2026-136270) et `libssl3t64`/`openssl-provider-legacy` (CVE-2026-107494, CVE-2026-124709) sont mis à jour à la construction, comme `libzstd1` ; le contrôle Trivy échouait sur `main`.
 - Docker : sur la page d'un projet, la molette contextuelle ne reprend plus depuis un conteneur sélectionné puis sorti de l'écran par le défilement ; sans sélection visible, le premier cran choisit le premier (sens horaire) ou le dernier (sens inverse) conteneur affiché (#172).

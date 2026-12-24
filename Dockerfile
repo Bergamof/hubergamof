@@ -54,7 +54,7 @@ RUN --mount=type=cache,id=hubergamof-cargo-registry,target=/usr/local/cargo/regi
     && install -D -m 0755 target/release/hubergamof /out/hubergamof
 
 # ---------------------------------------------------------------------- Runtime
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
 LABEL org.opencontainers.image.title="hubergamof" \
       org.opencontainers.image.description="Stream Deck manager for Linux (demo mode)" \
@@ -62,12 +62,13 @@ LABEL org.opencontainers.image.title="hubergamof" \
 
 # Paquets de la base listés pour être mis à jour : le digest épinglé de la base retarde parfois
 # sur les correctifs de sécurité de Debian (Trivy, `docker`, CVE corrigeables HIGH et CRITICAL).
+# `passwd`/`login.defs` : CVE-2026-150246 (1:4.17.5-0+deb13u1) ;
 # `libzstd1` : CVE-2026-124851 (1.5.7+dfsg-1+deb13u1) ; `libc6`/`libc-bin` : CVE-2026-136270
 # (2.41-12+deb13u6) ; `libssl3t64`/`openssl-provider-legacy` : CVE-2026-107494 et
 # CVE-2026-124709 (3.5.10-1~deb13u1), mis à jour ensemble (versions liées).
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends libudev1 zlib1g libzstd1 \
-       libc6 libc-bin libssl3t64 openssl-provider-legacy \
+       libc6 libc-bin libssl3t64 openssl-provider-legacy passwd login.defs \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --create-home --home-dir /home/hubergamof --uid 10001 \
        --user-group --shell /usr/sbin/nologin hubergamof
