@@ -50,7 +50,6 @@ jobs:
       # Lire les runs de la CI.
       actions: read
     outputs:
-      sha: ${{ steps.target.outputs.sha }}
       version: ${{ steps.version.outputs.version }}
       previous_tag: ${{ steps.version.outputs.previous_tag }}
     steps:
@@ -67,10 +66,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # Tout le reste porte sur ce commit, même si main avance pendant l'attente.
-      - name: Pin the commit
-        id: target
-        run: echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
       - name: Wait for a green CI
         env:
           GH_TOKEN: ${{ github.token }}
@@ -100,7 +95,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.gate.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup-rust
       - uses: ./.github/actions/setup-ui
@@ -145,7 +140,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.gate.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Download packages
         env:
@@ -188,7 +183,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.gate.outputs.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Download packages
@@ -201,7 +196,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.gate.outputs.version }}
-          SHA: ${{ needs.gate.outputs.sha }}
+          SHA: ${{ github.sha }}
           PREVIOUS_TAG: ${{ needs.gate.outputs.previous_tag }}
         run: .github/scripts/release-notes.sh "$VERSION" "$SHA" "$PREVIOUS_TAG" > release-notes.md
       # La ref est créée d'abord : l'appel échoue si le tag existe déjà (poussé entre
@@ -210,7 +205,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.gate.outputs.version }}
-          SHA: ${{ needs.gate.outputs.sha }}
+          SHA: ${{ github.sha }}
         run: >-
           gh api "repos/$GITHUB_REPOSITORY/git/refs"
           -f "ref=refs/tags/v$VERSION" -f "sha=$SHA"
