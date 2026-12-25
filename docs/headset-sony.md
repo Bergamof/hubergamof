@@ -1,6 +1,6 @@
 # Casque Sony WH-1000XM4 : protocole et relevés
 
-**Statut (2026-11-24) : vérifié sur un vrai WH-1000XM4 pour le son ambiant, la batterie et la lecture de l'égaliseur** (relevés d'Adrien, ci-dessous). Les octets viennent à l'origine de projets tiers (Gadgetbridge, SonyHeadphonesClient, mdr-protocol) qui ne couvrent le XM4 que partiellement. Le crate `hubergamof-headset` et la commande `hubergamof headset-test` servent aux relevés ; la suite (contrat, gestionnaire, interface, module) s'appuie dessus. Décisions : `docs/decisions.md`, 2026-11-24.
+**Statut (2026-11-24) : vérifié sur un vrai WH-1000XM4 pour le son ambiant, la batterie et la lecture de l'égaliseur** (relevés d'Adrien, ci-dessous). Les octets viennent à l'origine de projets tiers (Gadgetbridge, SonyHeadphonesClient, mdr-protocol) qui ne couvrent le XM4 que partiellement. Le crate `hubergamof-headset` est utilisé par le gestionnaire (page « Casque », module Périphériques) ; la commande `hubergamof headset-test` sert aux relevés. L'égaliseur et le module restent à valider sur le casque. Décisions : `docs/decisions.md`, 2026-11-24.
 
 ## Transport
 - RFCOMM, service Bluetooth `96CC203E-5068-46AD-B32D-E316F5E069BA` (canal trouvé par SDP, donc par BlueZ).
@@ -47,7 +47,7 @@ Quand l'appli Sony d'un téléphone se connecte, le casque envoie `A5 01 01 02` 
 Les relevés montraient des réponses absentes (l'ambiance dans `info`, la batterie ailleurs). Cause, dans `Link::wait_for_ack` : un paquet RFCOMM qui portait l'ACK **et** la réponse derrière lui perdait la réponse. Toutes les trames d'un paquet sont maintenant gardées, dans l'ordre (tests avec `FakeHeadset::joining_reads`).
 
 ## Faire les relevés
-Casque appairé et connecté, application Sony du téléphone fermée (ou Bluetooth du téléphone coupé), service HuBergamof arrêté pour ne pas se disputer le canal (le crate n'est pas encore branché au service) :
+Casque appairé et connecté, application Sony du téléphone fermée (ou Bluetooth du téléphone coupé), page « Casque » libérée ou service arrêté pour ne pas se disputer le canal :
 ```bash
 hubergamof headset-test list
 hubergamof headset-test info

@@ -5,12 +5,15 @@
   <img src="docs/assets/wordmark-light.svg" alt="HuBergamof" height="48">
 </picture>
 
-Gestionnaire de Stream Deck pour Linux, à base de modules, avec une interface de configuration web locale synchronisée en temps réel.
+Gestionnaire de Stream Deck et de périphériques pour Linux, à base de modules, avec une interface de configuration web locale synchronisée en temps réel.
 
 - **Gestionnaire** (Rust) : pilote les appareils (touches, molettes, bande tactile), exécute les modules, sert l'interface et un WebSocket sur `127.0.0.1:7878`, icône dans la barre système.
 - **Interface** (SvelteKit) : détecte les appareils, configure l'accueil, les modules et les molettes ; les changements s'appliquent immédiatement sur l'appareil.
 - **Bande tactile** : affichage global (heure, date, charge CPU/RAM/swap, page, volume, pomodoro), indépendant des molettes ; chaque molette reçoit une fonction (navigation, volume, pomodoro…) dont un rappel s'affiche sous la bande.
-- **Modules intégrés** : Audio, Pomodoro, Docker, IntelliJ, Claude, Notifications, Teams (voir [Modules](#modules)).
+- **Modules intégrés** : Audio, Pomodoro, Docker, IntelliJ, Claude, Notifications, Teams, Périphériques (voir [Modules](#modules)).
+- **Souris Logitech** (MX Master 4, MX Anywhere 3S) : boutons, pointeur, molettes, retour haptique et menu circulaire à l'écran.
+- **Casque Sony WH-1000XM4** : son ambiant, batterie, égaliseur.
+- **Poste** : alias du shell, configuration Git et hôtes SSH.
 
 Cible actuelle : Stream Deck+ sous KDE Plasma et GNOME (Wayland) ; toute la gamme Stream Deck est prise en charge par conception. Projet personnel en développement actif : voir [`CHANGELOG.md`](CHANGELOG.md).
 
@@ -38,7 +41,7 @@ sudo pacman -U hubergamof-X.Y.Z-1-x86_64.pkg.tar.zst
 
 Le paquet installe les dépendances nécessaires (dont `pactl` et un serveur de son pour le module Audio), la règle udev et le service utilisateur, qu'il démarre dans les sessions graphiques ouvertes. Docker est facultatif (module Docker : l'utilisateur doit être dans le groupe `docker`). La configuration est dans `~/.config/hubergamof`. Détails, numérotation et fabrication des releases : [`docs/release.md`](docs/release.md).
 
-**Mises à jour** : installé par paquet, le gestionnaire cherche une nouvelle release une fois par jour (API GitHub du dépôt, sans jeton) et l'installe seul — téléchargement, puis un service système (activé par socket systemd, sans mot de passe) vérifie la signature Ed25519 de la release et l'installe par `apt`/`pacman`. L'interface (pied de page) montre la version, un interrupteur « Installer automatiquement les mises à jour » et un bouton de recherche ; le menu du tray propose « Mettre à jour vers X.Y.Z ». `hubergamof --no-update-check` supprime toute connexion sortante. Installé depuis les sources, il annonce la nouvelle version sans l'installer.
+**Mises à jour** : installé par paquet, le gestionnaire cherche une nouvelle release une fois par jour (API GitHub du dépôt, sans jeton) et l'installe seul — téléchargement, puis un service système (activé par socket systemd, sans mot de passe) vérifie la signature Ed25519 de la release et l'installe par `apt`/`pacman`. La page « Mises à jour » de l'interface montre la version, les réglages de vérification et d'installation automatiques et un bouton de recherche ; le menu du tray propose « Mettre à jour vers X.Y.Z ». `hubergamof --no-update-check` supprime toute connexion sortante. Installé depuis les sources, il annonce la nouvelle version, avec un lien vers le paquet, sans l'installer.
 
 ### Depuis les sources
 
@@ -49,7 +52,7 @@ make build
 make install
 ```
 
-`make install` copie le binaire, installe le service utilisateur `hubergamof.service` (démarré avec la session) et, après confirmation, la règle udev `packaging/udev/70-hubergamof.rules` (avec `sudo`) qui donne accès aux Stream Deck sans être root. Débrancher puis rebrancher l'appareil ensuite. Options : `packaging/install.sh --no-udev`, `--yes`.
+`make install` copie le binaire, installe le service utilisateur `hubergamof.service` (démarré avec la session) et, après confirmation, la règle udev `packaging/udev/70-hubergamof.rules` (avec `sudo`) qui donne accès aux Stream Deck et au récepteur Logi Bolt sans être root. Débrancher puis rebrancher l'appareil ensuite. Options : `packaging/install.sh --no-udev`, `--yes`.
 
 ## Utilisation
 
@@ -57,7 +60,7 @@ Interface : <http://127.0.0.1:7878> (ou via l'icône de la barre système).
 
 Le lanceur de bureau **HuBergamof** (menu des applications, posé par le paquet ou par `make install`) ouvre l'interface et, si le gestionnaire ne tourne plus (quitté depuis la barre système, service arrêté ou abandonné par systemd après des échecs répétés), relance d'abord le service. En ligne de commande : `hubergamof open` (`hubergamof open --port <port>` si le port a été changé).
 
-La configuration des appareils est stockée dans `~/.config/hubergamof` avec le paquet, et, avec `make install`, dans le dépôt : `config/devices/<numéro de série>/` (ignoré par git ; un exemple versionné est dans `config/example/`). L'interface permet de l'exporter et de l'importer en `.zip`.
+La configuration des appareils est stockée dans `~/.config/hubergamof` avec le paquet, et, avec `make install`, dans le dépôt : `config/devices/<numéro de série>/` (ignoré par git ; un exemple versionné est dans `config/example/`). La page « Sauvegarde » de l'interface exporte et importe toute la configuration en `.zip`.
 
 ## Modules
 
@@ -70,6 +73,7 @@ La configuration des appareils est stockée dans `~/.config/hubergamof` avec le 
 | Claude | Claude Desktop : lancement et attention (via claude.ai dans Brave) |
 | Notifications | notifications plein bandeau, non lues, actions à la molette |
 | Teams | non lus, appel (micro, caméra, raccrocher), rappels de réunions, via une extension de navigateur |
+| Périphériques | souris et casque connectés : batterie, son ambiant |
 
 Détail de chaque module, de l'API et de l'architecture : [`docs/modules.md`](docs/modules.md), [`docs/architecture.md`](docs/architecture.md).
 
@@ -101,9 +105,9 @@ Pour signaler qu'une application suivie (Claude Desktop, IntelliJ) demande votre
 | Corepack (fourni avec Node ≥ 24.12) | pnpm à la version épinglée dans `ui/package.json` | `corepack enable pnpm` |
 | Bibliothèques système | accès USB/HID | Arch : `sudo pacman -S base-devel systemd-libs pkgconf` ; Ubuntu : `sudo apt install build-essential pkg-config libudev-dev` |
 | `pactl` ≥ 16 (serveur PipeWire ou PulseAudio) | module Audio | Arch : `libpulse` (présent avec Plasma) ; Ubuntu 24.04 ou plus : `sudo apt install pulseaudio-utils` (non installé par défaut ; Ubuntu 22.04 fournit `pactl` 15, trop ancien) |
-| BlueZ (`bluetoothd`) | casque Sony (`headset-test`, pas encore dans le service) | Arch : `sudo pacman -S bluez` ; Ubuntu : `sudo apt install bluez` (présent avec Bluetooth) |
-| `git` | rubrique « Machine » > Git (lecture de la configuration existante ; absent, la page le dit) et tests Rust | Arch : `sudo pacman -S git` ; Ubuntu : `sudo apt install git` |
-| `ssh` (client OpenSSH) | tests Rust de la rubrique « Machine » > SSH | Arch : `sudo pacman -S openssh` ; Ubuntu : `sudo apt install openssh-client` |
+| BlueZ (`bluetoothd`) | casque Sony | Arch : `sudo pacman -S bluez` ; Ubuntu : `sudo apt install bluez` (présent avec Bluetooth) |
+| `git` | rubrique « Poste » > Git (lecture de la configuration existante ; absent, la page le dit) et tests Rust | Arch : `sudo pacman -S git` ; Ubuntu : `sudo apt install git` |
+| `ssh` (client OpenSSH) | tests Rust de la rubrique « Poste » > SSH | Arch : `sudo pacman -S openssh` ; Ubuntu : `sudo apt install openssh-client` |
 | Docker (utilisateur dans le groupe `docker`) | module Docker, `make docker` | [docs.docker.com](https://docs.docker.com/engine/install/) |
 | [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) 0.20 | `make deny` / `make check` | `cargo install --locked cargo-deny` |
 | [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) 0.9 | `make coverage` (composant `llvm-tools-preview` installé par rustup) | `cargo install --locked cargo-llvm-cov` |
@@ -143,6 +147,7 @@ Toutes passent par le `Makefile` (`make help` liste tout) :
 | `make test-docker` | module Docker contre le vrai Docker de la machine (conteneurs `hubergamof-it-*` créés puis supprimés) |
 | `make gen-types` | régénère les types TypeScript du contrat (`ui/src/lib/generated/`) |
 | `make build` | UI puis binaire release `target/release/hubergamof` qui l'embarque |
+| `make deny` | licences, avis de sécurité et sources des dépendances Rust |
 | `make docker` | image de build reproductible (mode `--demo`, pas l'usage normal) |
 | `make lighthouse` | audit Lighthouse de l'UI servie par `hubergamof --demo` (port 7881) : Accessibilité, Bonnes pratiques et Performance ≥ 90 |
 | `make package` / `make package-lint` / `make package-smoke` | paquets `.deb` et pacman dans `dist/` (après `make build` ; Docker requis), `lintian`, test d'installation en conteneurs |
