@@ -76,7 +76,7 @@ Journal daté : `docs/decisions.md` (y ajouter toute décision) ; sécurité et 
 - Ordinateur verrouillé : deck inerte et serveur en refus, sauf exceptions déclarées (`docs/security.md`).
 - Une seule connexion sortante : `api.github.com` (mises à jour, `--no-update-check`) ; installation par un assistant root qui vérifie la signature Ed25519.
 - Teams : extension de navigateur + hôte natif, aucune connexion tierce.
-- Icônes de modules : logos officiels, conservés sur le dépôt public, comme les schémas de souris (décision d'Adrien, 2026-12-25).
+- Icônes de modules : logos officiels. Dépôt public mais projet strictement personnel (ni usage commercial ni distribution prévus) : logos et schémas de souris sont conservés (Adrien, 2026-12-25).
 
 ## Pièges et conventions
 Pièges propres à une techno : `.claude/rules/` (`rust`, `manager`, `modules`, `hardware`, `ui`, `ci-packaging`), chargés selon les fichiers touchés.
