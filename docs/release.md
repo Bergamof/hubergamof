@@ -103,6 +103,7 @@ make package-smoke    # installation puis retrait dans des conteneurs Ubuntu 24.
 ## Décisions et pistes de sécurité (revue cerbere-le-paranoiaque)
 
 - **Service activé pour tous les comptes** : voulu (« le paquet crée et démarre le service »), hypothèse du projet : poste mono-utilisateur, voir `docs/security.md`.
-- **Pistes écartées** (usage personnel, postes mono-utilisateur) : attestation de provenance des livrables (`actions/attest-build-provenance`, SHA à épingler ; décidée quand le dépôt était privé) ; `cargo deny`/`pnpm audit` rejoués dans `gate` ; ruleset GitHub protégeant les tags `v*` (réglage du dépôt, à faire à la main si besoin). Le dépôt étant désormais public, ces pistes sont à rouvrir.
+- **Pistes écartées** (usage personnel, postes mono-utilisateur) : attestation de provenance des livrables (`actions/attest-build-provenance`, SHA à épingler ; décidée quand le dépôt était privé) ; `cargo deny`/`pnpm audit` rejoués dans `gate`. Le dépôt étant désormais public, ces pistes sont à rouvrir.
+- **Fait** : ruleset GitHub « Protect release tags » (tags `v*` ni modifiables ni supprimables ; réglage du dépôt).
 - **Fait** : pnpm épinglé avec son empreinte sha512 (`packageManager` de `ui/package.json`), vérifiée par Corepack.
 - Notes de version des PR et titres d'issues (revue cerbere-le-paranoiaque) : repris seulement d'un auteur de confiance et de la PR fusionnée par le commit (hameçonnage par une description ou un titre modifié après la fusion, sur la page qui donne les commandes `sudo`) ; rien n'est évalué, mentions neutralisées. Piste écartée pour l'instant : écrire la note dans un job séparé sans `contents: write` (rien n'est évalué, le jeton ne sort que vers `gh`).
