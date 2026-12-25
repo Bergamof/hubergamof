@@ -290,7 +290,7 @@ test('reprend un serveur trouvé dans ~/.ssh/config avec ses options, sauf celui
 	await expect(page.getByText(/options avancées : ProxyCommand/)).toBeVisible();
 	await page.getByRole('button', { name: 'Reprendre le serveur proxied' }).click();
 	await openTab(page, /^Serveurs/);
-	await expect(managed(page).getByText(/proxied\.example\.org/)).toBeVisible();
+	await expect(managed(page).getByText('proxied.example.org')).toBeVisible();
 	expect(manager.config.hosts[1]).toMatchObject({
 		alias: 'proxied',
 		options: [{ key: 'ProxyCommand', value: 'nc %h %p', enabled: true }]

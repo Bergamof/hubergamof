@@ -130,6 +130,7 @@ Journal chronologique (décisions d'Adrien et choix de conception) ; ajouter ici
 - 2026-12-11 — Lien de l'installeur d'une nouvelle version (Adrien) : la page des mises à jour propose le paquet de la release (nom exact attendu pour la version et le format installé, jamais un nom libre), les deux formats si le système est inconnu ; le lien reste après un échec d'installation automatique.
 - 2026-12-25 — Ménage de la documentation et alignement sur la dernière version de la skill de création de projet (Adrien) : `CLAUDE.md` compacté sur les sections du gabarit (détail dans `docs/architecture.md`, pièges dans `.claude/rules/`) ; plus de plan puis « go » systématique (seuls les choix structurants se demandent) ; un plan livré est supprimé de `docs/plans/` ; `CHANGELOG.md` découpé par version publiée ; wheel zizmor committée par erreur retirée.
 - 2026-12-25 — Visuels tiers sur le dépôt public (Adrien) : le dépôt est public mais le projet est strictement personnel, sans usage commercial ni distribution d'aucune sorte prévus ; les logos officiels des modules et les schémas de souris tirés de la maquette sont conservés. Clôt le « à revoir si le dépôt devient public » des entrées du 2026-11-05 et du 2026-11-21.
+- 2026-12-25 — Analyse statique CodeQL en CI (Adrien), reportée jusqu'ici à la publication du dépôt : Rust, TypeScript et workflows, requêtes `security-extended`, sans build ; alerte haute ou critique bloquante, faux positif écarté dans GitHub. Job repris de `bergacast`.
 
 ## Avant le 2026-11-14 : étapes livrées
 

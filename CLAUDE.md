@@ -22,7 +22,7 @@ Gestionnaire de Stream Deck (cible : Stream Deck+, toute la gamme par conception
 - Serveurs MCP du projet : aucun (pas de `.mcp.json`). Un nouveau besoin s'y ajoute avec l'accord d'Adrien, sans secret en clair (`${VAR}`).
 
 ## CI
-- `.github/workflows/ci.yml` : sur chaque PR, push sur `main` et chaque semaine → `lint`, `test`, `contract`, `e2e`, `build`, `package`, `docker`, `docker-it`, `security`, `lighthouse` → job `report` qui commente la PR. Toute nouvelle vérification va aussi dans les `needs` de `report`.
+- `.github/workflows/ci.yml` : sur chaque PR, push sur `main` et chaque semaine → `lint`, `test`, `contract`, `e2e`, `build`, `package`, `docker`, `docker-it`, `security`, `codeql` (alertes hautes ou critiques bloquantes ; un faux positif s'écarte dans GitHub), `lighthouse` → job `report` qui commente la PR. Toute nouvelle vérification va aussi dans les `needs` de `report`.
 - Actions composites : `.github/actions/setup-rust|setup-ui` ; les jobs appellent les cibles du `Makefile`. Outils hors Dependabot (variables `env` du workflow et `LHCI_VERSION` du `Makefile`) : montés à la main.
 - Dépôt public `Bergamof/hubergamof` ; `release.yml` : release manuelle.
 
@@ -91,7 +91,7 @@ Versions publiées : `CHANGELOG.md` et les releases GitHub. Socle, Stream Deck, 
 - Migrer Docker (hôte multi-instances à concevoir) et Notifications (centre de notifications) vers l'application.
 - À valider sur le vrai matériel : Stream Deck+ (latence des molettes, appui long contextuel, lisibilité du cadre, extinction au verrouillage, lanceur), casque (égaliseur et module), menu et vibrations de Teams, formes d'onde haptiques, persistance de la sensibilité, extension Teams dans Brave (sonnerie, sélecteurs), mises à jour automatiques sur un poste installé.
 - Idées en attente : tableau filtrable des hôtes SSH, gestion des clés SSH, interrupteur « tout le module » des vibrations, sonnerie et noms des non lus Teams par D-Bus.
-- Reportés : déduplication des images du `liveState`, écritures d'une frame en lot, hotplug udev, registre des modules vers le gestionnaire, CodeQL/Semgrep, `hubergamof open` arrêtant l'attente quand l'unité est `failed`.
+- Reportés : déduplication des images du `liveState`, écritures d'une frame en lot, hotplug udev, registre des modules vers le gestionnaire, Semgrep, `hubergamof open` arrêtant l'attente quand l'unité est `failed`.
 - Ouvert : option `--bind` pour le conteneur ? Non par défaut ; à rouvrir avec un jeton de session si un usage réel l'exige.
 
 ## Licence

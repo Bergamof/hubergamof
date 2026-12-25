@@ -155,11 +155,11 @@ Toutes passent par le `Makefile` (`make help` liste tout) :
 
 ### CI
 
-`.github/workflows/ci.yml` vérifie chaque pull request (et chaque push sur `main`, plus une fois par semaine) : lint (dont zizmor), tests avec couverture, contrat TypeScript à jour, tests e2e, build, image Docker, intégration avec un vrai Docker (si la PR touche le module), sécurité (cargo-deny, `pnpm audit`, gitleaks, Trivy) et Lighthouse. Un job `package` construit et installe les paquets en conteneur. Un job final commente la PR avec un compte rendu.
+`.github/workflows/ci.yml` vérifie chaque pull request (et chaque push sur `main`, plus une fois par semaine) : lint (dont zizmor), tests avec couverture, contrat TypeScript à jour, tests e2e, build, image Docker, intégration avec un vrai Docker (si la PR touche le module), sécurité (cargo-deny, `pnpm audit`, gitleaks, Trivy), analyse statique CodeQL et Lighthouse. Un job `package` construit et installe les paquets en conteneur. Un job final commente la PR avec un compte rendu.
 
 `.github/workflows/release.yml` (lancé à la main, sur `main`) publie une release : voir [`docs/release.md`](docs/release.md).
 
-Recommandé : protéger `main` en rendant obligatoires les jobs `lint`, `test`, `contract`, `e2e`, `build`, `package`, `docker`, `docker-it`, `security` et `lighthouse`.
+Recommandé : protéger `main` en rendant obligatoires les jobs `lint`, `test`, `contract`, `e2e`, `build`, `package`, `docker`, `docker-it`, `security`, `codeql` et `lighthouse`.
 
 ## Licence
 
