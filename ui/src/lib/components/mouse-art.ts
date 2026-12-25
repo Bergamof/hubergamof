@@ -1,5 +1,5 @@
 // Schémas des souris pour la page de configuration : dessins vectoriels (SVG détourés, sans fond) tirés des
-// images de la maquette (usage personnel, à revoir si le dépôt devient public, comme les logos des modules).
+// images de la maquette (conservées sur le dépôt public, comme les logos des modules : docs/decisions.md, 2026-12-25).
 // Chaque vue est un fichier, chargé seulement quand la souris s'affiche. Repères et zones cliquables sont placés
 // à la main dans le repère du fichier (son `viewBox`) ; les positions sont des estimations, à valider sur chaque souris.
 import type { MouseControlId, MouseModel } from '#lib/generated/index.js';
