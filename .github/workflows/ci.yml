@@ -493,8 +493,8 @@ jobs:
           output: ${{ runner.temp }}/codeql
       # Toutes les alertes sont listées ci-dessous et dans l'onglet Security. Une alerte haute ou critique
       # (security-severity >= 7.0) bloque tant que code scanning la dit ouverte ; un faux positif est écarté dans GitHub
-      # (avec une raison), jamais dans le dépôt. Sur une PR, code scanning ne suit que les alertes des fichiers modifiés :
-      # les autres sont listées ici et jugées sur main, où une alerte haute inconnue bloque.
+      # (avec une raison), jamais dans le dépôt. Sur une PR, CodeQL peut limiter ses résultats aux lignes modifiées (Rust
+      # constaté) : une alerte dans le reste du code n'apparaît alors que sur main, où une alerte haute inconnue bloque.
       - name: Summarize
         id: summary
         if: always()
